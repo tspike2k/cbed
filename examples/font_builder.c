@@ -6,11 +6,11 @@ License:   Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt)
 
 #define FONT_BUILDER
 
-#include "common.c"
-#include "files.c"
-#include "img.c"
-#include "font.c"
-#include "math.c"
+#include "cbed/common.c"
+#include "cbed/files.c"
+#include "cbed/img.c"
+#include "cbed/font.c"
+#include "cbed/math.c"
 
 u8 g_memory[32*1024*1204];
 

@@ -1,7 +1,7 @@
 #
 # GNU makefile for the cbed project. This file is used to build the example programs.
 #
-FLAGS := -g -Wall -Wno-unused-function -Wno-unused-variable -Isrc -L./bin -fvisibility=hidden
+FLAGS := -g -Wall -Wno-unused-function -Wno-unused-variable -I. -L./bin -fvisibility=hidden
 LIBS := -lX11 -lXi -lGL -lm
 
 all: display rect box tga cat walk_files fmt pad font_builder hotload_code
@@ -10,7 +10,7 @@ all: display rect box tga cat walk_files fmt pad font_builder hotload_code
 	display
 
 display:
-	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./src/display.c -o ./bin/display.o $(LIBS)
+	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./cbed/display.c -o ./bin/display.o $(LIBS)
 
 rect: display
 	$(CC) $(FLAGS) -o ./bin/rect examples/rect.c ./bin/display.o $(LIBS)
@@ -42,8 +42,11 @@ json:
 mandelbrot: display
 	$(CC) $(FLAGS) -o ./bin/mandelbrot examples/mandelbrot.c ./bin/display.o $(LIBS)
 
+software_render: display
+	$(CC) $(FLAGS) -o ./bin/software_render examples/software_render.c ./bin/display.o $(LIBS)
+
 d_test:
-	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./src/display.c ./src/common.c -lX11 -lXi -lGL
+	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./cbed/display.c ./cbed/common.c -lX11 -lXi -lGL
 	ldc -g -of=./bin/d_test examples/d_test.d ./display.o ./common.o -L=-lX11 -L=-lXi -L=-lGL
 
 #NOTE: Experimental
@@ -57,7 +60,7 @@ vulkan_test:
 	$(CC) $(FLAGS) -o ./bin/vulkan_test examples/vulkan_test.c -lX11 -lXi -lm -lvulkan
 
 # This would use the Vulkan display backend.
-#$(CC) -c $(FLAGS) -DDisplay_Vulkan ./src/display.c -o ./bin/display_vk.o $(LIBS)
+#$(CC) -c $(FLAGS) -DDisplay_Vulkan ./cbed/display.c -o ./bin/display_vk.o $(LIBS)
 #$(CC) $(FLAGS) -o ./bin/vulkan_test examples/vulkan_test.c ./bin/display_vk.o -lX11 -lXi -lm -lvulkan
 
 # NOTE: The code hotloading example is compiled differently than the others because it has
@@ -74,5 +77,5 @@ vulkan_test:
 #
 # To check which symbols are in the dynamic symbol table, use 'nm -D <binary_name>'.
 hotload_code: display
-	$(CC) -g -Wall -Isrc -shared -nodefaultlibs -nostartfiles -o ./bin/libhotload.so examples/hotload_lib.c
+	$(CC) -g -Wall -I. -shared -nodefaultlibs -nostartfiles -o ./bin/libhotload.so examples/hotload_lib.c
 	$(CC) $(FLAGS) -rdynamic -o ./bin/hotload examples/hotload.c ./bin/display.o $(LIBS)

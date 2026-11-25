@@ -8,9 +8,9 @@
 // A simple example program that shows how to save and load TGA files.
 //
 
-#include "common.c"
-#include "img.c"
-#include "files.c"
+#include "cbed/common.c"
+#include "cbed/img.c"
+#include "cbed/files.c"
 
 #define Pixels_W 2
 #define Pixels_H 2

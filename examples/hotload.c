@@ -14,13 +14,13 @@ color of the shapes displayed, whatever you wish. After saving the changes, you 
 result quickly take effect.
 */
 
-#include "common.c"
-#include "os.c"
-#include "display.h"
-#include "math.c"
-#include "files.c"
-#include "font.c"
-#include "draw.c"
+#include "cbed/common.c"
+#include "cbed/os.c"
+#include "cbed/display.h"
+#include "cbed/math.c"
+#include "cbed/files.c"
+#include "cbed/font.c"
+#include "cbed/draw.c"
 
 u8 g_memory[4*1024*1024];
 

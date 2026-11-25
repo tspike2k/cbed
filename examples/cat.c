@@ -4,9 +4,8 @@ Copyright: Copyright (c) 2024
 License:   Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt)
 */
 
-#include "../src/common.c"
-#include "../src/files.c"
-#include <stdlib.h>
+#include "cbed/common.c"
+#include "cbed/files.c"
 
 #define Buffer_Size 32
 char buffer[Buffer_Size];

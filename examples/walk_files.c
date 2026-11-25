@@ -3,8 +3,8 @@
 // Copyright: Copyright (c) 2026
 // License:   Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt)
 //------------------------------------------------------------------------------
-#include "common.c"
-#include "files.c"
+#include "cbed/common.c"
+#include "cbed/files.c"
 
 u8 memory[2048];
 

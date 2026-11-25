@@ -12,9 +12,9 @@ See hotload.c for a deeper explanation of this example.
 */
 
 #define Cbed_API extern
-#include "common.h"
-#include "draw.h"
-#include "display.h"
+#include "cbed/common.h"
+#include "cbed/draw.h"
+#include "cbed/display.h"
 
 Cbed_API bool hotload_test(Buffer *memory){
     bool running = true;

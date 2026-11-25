@@ -4,7 +4,7 @@ Copyright: Copyright (c) 2026
 License:   Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt)
 */
 
-#include "../src/common.c"
+#include "cbed/common.c"
 
 static u8 g_buffer[2*1024*1024];
 

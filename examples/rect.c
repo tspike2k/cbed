@@ -4,13 +4,13 @@
 // License:   Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt)
 //------------------------------------------------------------------------------
 
-#include "common.c"
-#include "os.c"
-#include "display.h"
-#include "math.c"
-#include "font.c"
-#include "files.c"
-#include "draw.c"
+#include "cbed/common.c"
+#include "cbed/os.c"
+#include "cbed/display.h"
+#include "cbed/math.c"
+#include "cbed/font.c"
+#include "cbed/files.c"
+#include "cbed/draw.c"
 
 u8 g_memory[8*1024*1024];
 

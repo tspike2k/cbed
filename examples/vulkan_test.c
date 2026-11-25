@@ -17,13 +17,13 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XInput2.h>
 #include <stdlib.h> // free
-#include "common.c"
+#include "cbed/common.c"
 #define Display_Vulkan
-#include "display.c"
-#include "vulkan.h"
-#include "files.c"
-#include "obj.c"
-#include "img.c"
+#include "cbed/display.c"
+#include "cbed/vulkan.h"
+#include "cbed/files.c"
+#include "cbed/obj.c"
+#include "cbed/img.c"
 
 u8 g_scratch[8*1024*1024];
 u8 g_temp[8*1024*1024];
