@@ -40,7 +40,7 @@ typedef struct{
     f32 *depth;
 } Blit_Target;
 
-u8 g_memory[4*1024*1024];
+u8 g_memory[8*1024*1024];
 u8 g_scratch[4*1024*1024];
 
 static Vec2 random_map_pos(Xorshift32 *rng){
@@ -96,11 +96,11 @@ static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, f32 z, Bli
 
     for(int y = min_y; y < max_y; y++){
         for(int x = min_x; x < max_x; x++){
-            if(*depth > z){
-                *depth = z;
+            if((*src) & 0x000000ff){
+                if(z > *depth){
+                    *depth = z;
 
-                if((*src) & 0x000000ff){
-                    *dest = tint_color(*src, tint);
+                        *dest = tint_color(tint, *src);
                 }
             }
 
@@ -230,6 +230,10 @@ int main(){
             e->pos = v2_add(e->pos, v2_muls(e->vel, dt));
             e->vel = v2_add(e->vel, accel);
             e->vel = v2_sub(e->vel, v2_muls(e->vel, 0.01f));
+
+            if(v2_dist_sq(e->pos, e->dest) < squared(2.0f)){
+                e->dest = random_map_pos(&rng);
+            }
 
             Vec2 p = v2_sub(e->pos, e->extents);
             blit_sprite(sprite, p, e->color, e->pos.y, &blit_target);
