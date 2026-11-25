@@ -82,6 +82,11 @@ Cbed_API float squared(float n);
 Cbed_API float v2_dist_sq(Vec2 a, Vec2 b);
 Cbed_API float v3_dist_sq(Vec3 a, Vec3 b);
 
+Cbed_API u64 sec_to_ns(f32 seconds);
+Cbed_API f32 ns_to_sec(u64 nanoseconds);
+Cbed_API u64 ns_to_ms(u64 nanoseconds);
+Cbed_API u64 ms_to_ns(u64 milliseconds);
+
 typedef struct{
     Vec2 center;
     Vec2 extents;

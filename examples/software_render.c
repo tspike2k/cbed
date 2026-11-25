@@ -10,6 +10,7 @@
 #include "cbed/math.c"
 #include "cbed/random.c"
 #include "cbed/display.h"
+#include "cbed/os.c"
 
 #define Res_X 1024
 #define Res_Y 576
@@ -25,6 +26,7 @@ typedef struct{
 typedef struct{
     Vec2 pos;
     Vec2 vel;
+    Vec2 extents;
     Vec2 dest;
     u32  color;
 } Entity;
@@ -126,13 +128,18 @@ int main(){
     for_count(u32, i, Array_Len(world.entities)){
         Entity *e = &world.entities[i];
         Vec2 p = random_map_pos(&rng);
+        // TODO: Random color
+        e->color = 0xffffffff;
         e->pos  = p;
         e->dest = random_map_pos(&rng);
+        e->extents = v2_muls(v2(sprite.width, sprite.height), 0.5f);
     }
 
     Blit_Target blit_target = {
         .color_buffer = pixels_alloc(&memory, Res_X, Res_Y),
     };
+
+    u64 timestamp_prev = os_timestamp_ns();
 
     while(running){
         Event event;
@@ -155,8 +162,25 @@ int main(){
             }
         }
 
+        u64 timestamp_current = os_timestamp_ns();
+        f32 dt = ns_to_sec(timestamp_current - timestamp_prev);
+        timestamp_prev = timestamp_current;
+
         blit_clear(&blit_target);
-        blit_sprite(sprite, v2(200, 200), 0xffffffff, &blit_target);
+        for_count(u32, entity_index, Array_Len(world.entities)){
+            Entity *e = &world.entities[entity_index];
+
+            f32 speed = 16.0f;
+            Vec2 accel = v2_normalize(v2_sub(e->dest, e->pos));
+            accel = v2_muls(accel, speed*dt);
+
+            e->pos = v2_add(e->pos, v2_muls(e->vel, dt));
+            e->vel = v2_add(e->vel, accel);
+
+            Vec2 p = v2_sub(e->pos, e->extents);
+            blit_sprite(sprite, p, e->color, &blit_target);
+        }
+
         blit_to_backbuffer(&blit_target.color_buffer);
 
         display_flip_backbuffer();

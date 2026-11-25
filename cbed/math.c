@@ -188,6 +188,26 @@ Cbed_API float v3_dist_sq(Vec3 a, Vec3 b){
     return result;
 }
 
+Cbed_API u64 sec_to_ns(f32 seconds){
+    u64 result = (u64)(seconds*1000000000.0f);
+    return result;
+}
+
+Cbed_API f32 ns_to_sec(u64 nanoseconds){
+    f32 result = (f32)nanoseconds / 1000000000.0f;
+    return result;
+}
+
+Cbed_API u64 ns_to_ms(u64 nanoseconds){
+    u64 result = nanoseconds / 1000000;
+    return result;
+}
+
+Cbed_API u64 ms_to_ns(u64 milliseconds){
+    u64 result = milliseconds * 1000000;
+    return result;
+}
+
 Cbed_API bool circles_overlap(Vec2 a_center, f32 a_radius, Vec2 b_center, f32 b_radius){
     bool result = v2_dist_sq(a_center, b_center) < squared(a_radius + b_radius);
     return result;
