@@ -58,6 +58,21 @@ Cbed_API u32 color_from_v4(Vec4 v){
     return result;
 }
 
+Cbed_API Vec4 v4_from_color(u32 c){
+    u8 r = (u8)((c >>  0) & 0xff);
+    u8 g = (u8)((c >>  8) & 0xff);
+    u8 b = (u8)((c >> 16) & 0xff);
+    u8 a = (u8)((c >> 24) & 0xff);
+
+    Vec4 result = v4(
+        ((f32)r) / 255.0f,
+        ((f32)g) / 255.0f,
+        ((f32)b) / 255.0f,
+        ((f32)a) / 255.0f
+    );
+    return result;
+}
+
 ////
 //
 // TGA Files

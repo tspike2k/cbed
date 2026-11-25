@@ -16,6 +16,7 @@ Cbed_API u32 premultiply_alpha(u32 c);
 Cbed_API u32 bgra_to_rgba(u32 c);
 Cbed_API u32 rgba_to_bgra(u32 c);
 Cbed_API u32 color_from_v4(Vec4 v);
+Cbed_API Vec4 v4_from_color(u32 c);
 
 typedef struct{
     u32 *data;

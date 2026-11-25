@@ -61,14 +61,23 @@ Pixel_Buffer pixels_alloc(Buffer *buffer, u32 width, u32 height){
     return result;
 }
 
+static u32 tint_color(u32 ar, u32 br){
+    Vec4 a = v4_from_color(ar);
+    Vec4 b = v4_from_color(br);
+
+    f32 alpha = a.a * b.a;
+    u32 result = color_from_v4(v4(a.r * b.r, a.g * b.g, a.b * b.b, alpha));
+    return result;
+}
+
 static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, Blit_Target *target){
     Pixel_Buffer *canvas = &target->color_buffer;
 
     int start_x = (int)top_left.x;
     int start_y = (int)top_left.y;
 
-    bool inside_canvas = start_x + sprite.width > 0 && start_x < canvas->width
-                      && start_y + sprite.height > 0 && start_y < canvas->height;
+    bool inside_canvas = start_x + sprite.width >= 0 && start_x < canvas->width
+                      && start_y + sprite.height >= 0 && start_y < canvas->height;
     if(!inside_canvas) return;
 
     int min_x = MAX(0, start_x);
@@ -86,7 +95,7 @@ static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, Blit_Targe
     for(int y = min_y; y < max_y; y++){
         for(int x = min_x; x < max_x; x++){
             if((*src) & 0x000000ff){
-                *dest = *src;
+                *dest = tint_color(*src, tint);
             }
 
             src++;
@@ -129,7 +138,12 @@ int main(){
         Entity *e = &world.entities[i];
         Vec2 p = random_map_pos(&rng);
         // TODO: Random color
-        e->color = 0xffffffff;
+        e->color = color_from_v4(v4(
+            random_percent(xs32_rand(&rng)),
+            random_percent(xs32_rand(&rng)),
+            random_percent(xs32_rand(&rng)),
+            1
+        ));
         e->pos  = p;
         e->dest = random_map_pos(&rng);
         e->extents = v2_muls(v2(sprite.width, sprite.height), 0.5f);
@@ -170,12 +184,13 @@ int main(){
         for_count(u32, entity_index, Array_Len(world.entities)){
             Entity *e = &world.entities[entity_index];
 
-            f32 speed = 16.0f;
+            f32 speed = 32.0f;
             Vec2 accel = v2_normalize(v2_sub(e->dest, e->pos));
             accel = v2_muls(accel, speed*dt);
 
             e->pos = v2_add(e->pos, v2_muls(e->vel, dt));
             e->vel = v2_add(e->vel, accel);
+            e->vel = v2_sub(e->vel, v2_muls(e->vel, 0.01f));
 
             Vec2 p = v2_sub(e->pos, e->extents);
             blit_sprite(sprite, p, e->color, &blit_target);
