@@ -7,6 +7,8 @@
 #include "cbed/common.c"
 #include "cbed/files.c"
 #include "cbed/img.c"
+#include "cbed/math.c"
+#include "cbed/random.c"
 #include "cbed/display.h"
 
 #define Res_X 1024
@@ -20,6 +22,32 @@ typedef struct{
     u32  line_advance;
 } Pixel_Buffer;
 
+typedef struct{
+    Vec2 pos;
+    Vec2 vel;
+    Vec2 dest;
+    u32  color;
+} Entity;
+
+typedef struct{
+    Entity entities[2048];
+} World;
+
+typedef struct{
+    Pixel_Buffer color_buffer;
+} Blit_Target;
+
+u8 g_memory[4*1024*1024];
+u8 g_scratch[4*1024*1024];
+
+static Vec2 random_map_pos(Xorshift32 *rng){
+    Vec2 p = {
+        random_f32_between(xs32_rand(rng), 0, Res_X),
+        random_f32_between(xs32_rand(rng), 0, Res_Y)
+    };
+    return p;
+}
+
 Pixel_Buffer pixels_alloc(Buffer *buffer, u32 width, u32 height){
     Pixel_Buffer result = {
         .pixels = buffer_push_array(u32, buffer, width*height),
@@ -31,16 +59,80 @@ Pixel_Buffer pixels_alloc(Buffer *buffer, u32 width, u32 height){
     return result;
 }
 
-u8 g_memory[4*1024*1024];
-u8 g_scratch[4*1024*1024];
+static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, Blit_Target *target){
+    Pixel_Buffer *canvas = &target->color_buffer;
+
+    int start_x = (int)top_left.x;
+    int start_y = (int)top_left.y;
+
+    bool inside_canvas = start_x + sprite.width > 0 && start_x < canvas->width
+                      && start_y + sprite.height > 0 && start_y < canvas->height;
+    if(!inside_canvas) return;
+
+    int min_x = MAX(0, start_x);
+    int min_y = MAX(0, start_y);
+    int max_x = MIN(start_x + (int)sprite.width, (int)canvas->width);
+    int max_y = MIN(start_y + (int)sprite.height, (int)canvas->height);
+
+    int canvas_w = (int)canvas->width;
+
+    u32 *src  = sprite.pixels; // TODO: Sample from correct coordinates.
+    u32 *dest = &canvas->pixels[min_x + min_y * canvas_w];
+    u32 dest_stride = canvas_w - (max_x - min_x);
+    u32 src_stride  = 0;
+
+    for(int y = min_y; y < max_y; y++){
+        for(int x = min_x; x < max_x; x++){
+            if((*src) & 0x000000ff){
+                *dest = *src;
+            }
+
+            src++;
+            dest++;
+        }
+        dest += dest_stride;
+        src  += src_stride;
+    }
+}
+
+static void blit_clear(Blit_Target *target){
+    Pixel_Buffer *cb = &target->color_buffer;
+    memset(cb->pixels, 0, (cb->width + cb->line_advance)*cb->height*sizeof(u32));
+}
+
+static void blit_to_backbuffer(Pixel_Buffer *pb){
+    // TODO: This function doesn't take a stride or line advance. Should it?
+    assert(pb->line_advance == 0);
+    display_blit_to_backbuffer(pb->pixels, pb->width, pb->height, 0, 0);
+}
 
 int main(){
     Buffer memory = {g_memory, sizeof(g_memory)};
     Buffer scratch = {g_scratch, sizeof(g_scratch)};
 
-    bool running = display_begin("Sowftare Rendering", Res_X, Res_Y, 0);
+    bool running = display_begin("Sowftare Rendering", Res_X, Res_Y, Display_Flag_Software_Render);
 
     Img_Pixels pixels = img_load_tga("bin/sw_char.tga", &memory, &scratch);
+
+    Pixel_Buffer sprite = {
+        .pixels = pixels.data,
+        .width  = pixels.width,
+        .height = pixels.height
+    };
+
+    Xorshift32 rng = xs32_seed(317383247);
+
+    World world = {0};
+    for_count(u32, i, Array_Len(world.entities)){
+        Entity *e = &world.entities[i];
+        Vec2 p = random_map_pos(&rng);
+        e->pos  = p;
+        e->dest = random_map_pos(&rng);
+    }
+
+    Blit_Target blit_target = {
+        .color_buffer = pixels_alloc(&memory, Res_X, Res_Y),
+    };
 
     while(running){
         Event event;
@@ -54,7 +146,6 @@ int main(){
 
                 case Event_Type_Mouse_Motion:{
                     Event_Mouse_Motion *motion = &event.mouse_motion;
-
                 } break;
 
                 case Event_Type_Key:{
@@ -63,6 +154,10 @@ int main(){
                 } break;
             }
         }
+
+        blit_clear(&blit_target);
+        blit_sprite(sprite, v2(200, 200), 0xffffffff, &blit_target);
+        blit_to_backbuffer(&blit_target.color_buffer);
 
         display_flip_backbuffer();
         display_end_frame();
