@@ -37,6 +37,7 @@ typedef struct{
 
 typedef struct{
     Pixel_Buffer color_buffer;
+    f32 *depth;
 } Blit_Target;
 
 u8 g_memory[4*1024*1024];
@@ -70,7 +71,7 @@ static u32 tint_color(u32 ar, u32 br){
     return result;
 }
 
-static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, Blit_Target *target){
+static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, f32 z, Blit_Target *target){
     Pixel_Buffer *canvas = &target->color_buffer;
 
     int start_x = (int)top_left.x;
@@ -87,28 +88,39 @@ static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, Blit_Targe
 
     int canvas_w = (int)canvas->width;
 
-    u32 *src  = sprite.pixels; // TODO: Sample from correct coordinates.
-    u32 *dest = &canvas->pixels[min_x + min_y * canvas_w];
+    u32 *src   = sprite.pixels; // TODO: Sample from correct coordinates.
+    u32 *dest  = &canvas->pixels[min_x + min_y * canvas_w];
+    f32 *depth = &target->depth[min_x + min_y * canvas_w];
     u32 dest_stride = canvas_w - (max_x - min_x);
     u32 src_stride  = 0;
 
     for(int y = min_y; y < max_y; y++){
         for(int x = min_x; x < max_x; x++){
-            if((*src) & 0x000000ff){
-                *dest = tint_color(*src, tint);
+            if(*depth > z){
+                *depth = z;
+
+                if((*src) & 0x000000ff){
+                    *dest = tint_color(*src, tint);
+                }
             }
 
             src++;
             dest++;
+            depth++;
         }
-        dest += dest_stride;
+        dest  += dest_stride;
+        depth += dest_stride;
         src  += src_stride;
     }
 }
 
 static void blit_clear(Blit_Target *target){
     Pixel_Buffer *cb = &target->color_buffer;
-    memset(cb->pixels, 0, (cb->width + cb->line_advance)*cb->height*sizeof(u32));
+
+    assert(cb->line_advance == 0);
+    u32 pixels_size = cb->width*cb->height*sizeof(u32);
+    memset(cb->pixels, 0, pixels_size);
+    memset(target->depth, 0, pixels_size);
 }
 
 typedef struct {
@@ -119,7 +131,7 @@ typedef struct {
 static int sort_entities(const void *a, const void *b){
     Entity_Sort_Key *e0 = (Entity_Sort_Key *)a;
     Entity_Sort_Key *e1 = (Entity_Sort_Key *)b;
-    int result = e0->pos_y > e1->pos_y;
+    int result = e0->pos_y < e1->pos_y;
     return result;
 }
 
@@ -163,6 +175,7 @@ int main(){
 
     Blit_Target blit_target = {
         .color_buffer = pixels_alloc(&memory, Res_X, Res_Y),
+        .depth        = buffer_push_array(f32, &memory, Res_X*Res_Y),
     };
 
     u64 timestamp_prev = os_timestamp_ns();
@@ -219,7 +232,7 @@ int main(){
             e->vel = v2_sub(e->vel, v2_muls(e->vel, 0.01f));
 
             Vec2 p = v2_sub(e->pos, e->extents);
-            blit_sprite(sprite, p, e->color, &blit_target);
+            blit_sprite(sprite, p, e->color, e->pos.y, &blit_target);
         }
 
         blit_to_backbuffer(&blit_target.color_buffer);
