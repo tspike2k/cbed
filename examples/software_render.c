@@ -111,6 +111,18 @@ static void blit_clear(Blit_Target *target){
     memset(cb->pixels, 0, (cb->width + cb->line_advance)*cb->height*sizeof(u32));
 }
 
+typedef struct {
+    u32 entity_index;
+    f32 pos_y;
+} Entity_Sort_Key;
+
+static int sort_entities(const void *a, const void *b){
+    Entity_Sort_Key *e0 = (Entity_Sort_Key *)a;
+    Entity_Sort_Key *e1 = (Entity_Sort_Key *)b;
+    int result = e0->pos_y > e1->pos_y;
+    return result;
+}
+
 static void blit_to_backbuffer(Pixel_Buffer *pb){
     // TODO: This function doesn't take a stride or line advance. Should it?
     assert(pb->line_advance == 0);
@@ -155,6 +167,8 @@ int main(){
 
     u64 timestamp_prev = os_timestamp_ns();
 
+    Entity_Sort_Key *sort_keys = buffer_push_array(Entity_Sort_Key, &memory, Array_Len(world.entities));
+
     while(running){
         Event event;
         while(display_next_event(&event)){
@@ -181,7 +195,19 @@ int main(){
         timestamp_prev = timestamp_current;
 
         blit_clear(&blit_target);
-        for_count(u32, entity_index, Array_Len(world.entities)){
+
+        // Sort entities along the Y-axis. Entities further down the screen should be drawn
+        // over higher entities.
+        u32 entities_count = Array_Len(world.entities);
+        for_count(u32, i, entities_count){
+            sort_keys[i].pos_y = world.entities[i].pos.y;
+            sort_keys[i].entity_index = i;
+        }
+        qsort(sort_keys, entities_count, sizeof(Entity_Sort_Key), sort_entities);
+
+        for_count(u32, sort_index, entities_count){
+            u32 entity_index = sort_keys[sort_index].entity_index;
+
             Entity *e = &world.entities[entity_index];
 
             f32 speed = 32.0f;
