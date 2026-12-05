@@ -21,7 +21,8 @@ TODO:
 #include "vulkan.h"
 #include "files.h" // TODO: This is only to load the test shader.
 
-#define Vulkan__Target_API_Version VK_API_VERSION_1_3
+/*#define Vulkan__Target_API_Version VK_API_VERSION_1_3*/
+#define Vulkan__Target_API_Version VK_API_VERSION_1_1 // NOTE: We need at least 1.1 for VkPhysicalDeviceProperties2
 
 // This determines the way images are presented to the screen. This is appearently Vsync mode
 // and should be usable on all devices that support Vulkan.
@@ -47,21 +48,29 @@ typedef struct{
 
     VkPipelineLayout pipeline_layout;
     VkPipeline       graphics_pipeline;
+    VkRenderPass     render_pass;
 
     VkCommandPool   command_pool;
     VkCommandBuffer command_buffer;
 
     u32 frame_index;
 
+#if 0
     VkSemaphore semaphore_image_available[Vulkan__Frames_In_Flight_Max];
     VkSemaphore *semaphores_render_done; // This is the length of swapchain_images_count
     VkFence     fences_frame_in_flight[Vulkan__Frames_In_Flight_Max];
+#else
+    VkSemaphore semaphore_image_available;
+    VkSemaphore semaphore_render_done; // This is the length of swapchain_images_count
+    VkFence     fence_in_flight;
+#endif
 
     VkSwapchainKHR swapchain;
     VkExtent2D     swapchain_extent;
     u32            swapchain_images_count;
     VkImage       *swapchain_images;
-    VkImageView   *swapchain_image_views;
+    VkImageView   *swapchain_image_views; // Length of swapchain_images_count
+    VkFramebuffer *framebuffers;          // Length of swapchain_images_count
 
     Vulkan_Init_Params init_params; // Client data.
 } Vulkan_State;
@@ -207,6 +216,7 @@ static bool vulkan__test_physical_device(VkPhysicalDevice device, VkPhysicalDevi
     //
     // Check to make sure the physical device supports the features we require.
     //
+#if 0
     VkPhysicalDeviceVulkan13Features features_1_3 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
     };
@@ -223,6 +233,10 @@ static bool vulkan__test_physical_device(VkPhysicalDevice device, VkPhysicalDevi
     bool supports_features = features_1_3.dynamicRendering
                       && features_1_3.synchronization2
                       && features_1_2.timelineSemaphore;
+
+#else
+    bool supports_features = true;
+#endif
 
     bool result = is_valid_device && supports_features;
     return result;
@@ -253,6 +267,7 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
     u32 min_image_count = surface_capabilities.minImageCount;
 
     // TODO: Should we query supported color formats and colorspaces and pick one?
+    // vkGetPhysicalDeviceSurfaceFormatsKHR
 
     VkSwapchainCreateInfoKHR swapchain_creat_info = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -319,7 +334,7 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
         }
     }
 
-        VkSemaphoreCreateInfo semaphore_cinfo = {
+    VkSemaphoreCreateInfo semaphore_cinfo = {
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
     };
 
@@ -333,6 +348,8 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
         .flags = VK_FENCE_CREATE_SIGNALED_BIT
     };
 
+
+#if 0
     for_count(u32, i, Vulkan__Frames_In_Flight_Max){
         if(vkCreateFence(s->device, &fence_cinfo, NULL, &s->fences_frame_in_flight[i]) != VK_SUCCESS){
             fmt_msg_puts("ERROR: Unable to cerate Vulkan fence.\n");
@@ -344,6 +361,8 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
         }
     }
 
+    // TODO: Pick and store the target image format.
+
     // TODO: These will need to be freed/recreated when rectreating the swapchain
     s->semaphores_render_done = malloc(s->swapchain_images_count*sizeof(VkSemaphore));
     for_count(u32, i, s->swapchain_images_count){
@@ -352,6 +371,23 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
             return false;
         }
     }
+#else
+
+    if(vkCreateFence(s->device, &fence_cinfo, NULL, &s->fence_in_flight) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to cerate Vulkan fence.\n");
+    }
+
+    if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphore_image_available) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
+        return false;
+    }
+
+    if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphore_render_done) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
+        return false;
+    }
+
+#endif
 
     return true;
 }
@@ -380,6 +416,7 @@ static bool vulkan__create_shader_module(String src, VkShaderModule *module){
 static void vulkan__destroy_swapchain(){
     Vulkan_State *s = &vulkan__state;
 
+#if 0
     for_count(u32, i, Array_Len(s->semaphore_image_available)){
         vkDestroySemaphore(s->device, s->semaphore_image_available[i], NULL);
     }
@@ -396,6 +433,7 @@ static void vulkan__destroy_swapchain(){
         free(s->semaphores_render_done);
         s->semaphores_render_done = NULL;
     }
+#endif
 
     if(s->swapchain_image_views){
         // TODO: What if not all the image views were initialized?
@@ -449,6 +487,27 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .pfnUserCallback = vulkan__debug_msg_callback,
     };
 
+#if 0
+    // Enable synchonization validation layer. Adapted from the following:
+    // https://vulkan.lunarg.com/doc/sdk/1.4.350.0/windows/synchronization_usage.html
+    VkBool32 verbose_validation = VK_TRUE;
+    VkLayerSettingEXT layer_setting = {
+        .pLayerName   = "VK_LAYER_KHRONOS_validation",
+        .pSettingName = "validate_sync",
+        .type         = VK_LAYER_SETTING_TYPE_BOOL32_EXT,
+        .valueCount  = 1,
+        .pValues      = &verbose_validation
+    };
+
+    VkLayerSettingsCreateInfoEXT layer_settings_cinfo = {
+        .sType         = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT,
+        .settingCount = 1,
+        .pSettings     = &layer_setting,
+    };
+
+    debug_callback_cinfo.pNext = &layer_settings_cinfo;
+#endif
+
     if(params->debug_mode){
         instance_cinfo.ppEnabledExtensionNames = vulkan__instance_extensions_debug;
         instance_cinfo.enabledExtensionCount   = Array_Len(vulkan__instance_extensions_debug);
@@ -497,13 +556,13 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         }
     }
 
-    // TODO: Should we store the physical device?
     if(s->physical_device == VK_NULL_HANDLE){
         fmt_msg_puts("ERROR: Unable to get physical Vulkan device.\n");
         return false;
     }
 
     // Now request the device feature we need.
+#if 0
 	VkPhysicalDeviceVulkan13Features device_features_1_3 = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
 		.synchronization2 = VK_TRUE, // Better synchronization features
@@ -518,6 +577,9 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
         .pNext = &device_features_1_2
     };
+#else
+    VkPhysicalDeviceFeatures device_features = {};
+#endif
 
     float queue_priority[] = {1.0f};
 	VkDeviceQueueCreateInfo queue_cinfo = {
@@ -535,7 +597,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .queueCreateInfoCount = 1,
         /*.pEnabledFeatures = &device_features,*/
 
-        .pNext = &device_features,
+        /*.pNext = &device_features,*/
 
         .ppEnabledExtensionNames = vulkan__device_extensions,
         .enabledExtensionCount   = Array_Len(vulkan__device_extensions)
@@ -644,7 +706,6 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
 
     VkPipelineColorBlendStateCreateInfo color_blend_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        .logicOp = VK_LOGIC_OP_COPY,
         .attachmentCount = 1,
         .pAttachments = &color_blend_attachment
     };
@@ -660,6 +721,50 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         return false;
     }
 
+    //
+    // Render pass setup
+    //
+
+    // NOTE: If we don't want to clear the surface first, use VK_ATTACHMENT_LOAD_OP_LOAD.
+    VkAttachmentLoadOp load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
+
+    VkAttachmentDescription color_attachment = {
+        .format = Vulkan__Target_Surface_Format,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .loadOp = load_op,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+    };
+
+    // Create subpasses.
+    VkAttachmentReference color_attachment_ref = {
+        .attachment = 0,
+        .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
+
+    VkSubpassDescription subpass = {
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &color_attachment_ref,
+    };
+
+    VkRenderPassCreateInfo render_pass_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &color_attachment,
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+    };
+
+    if(vkCreateRenderPass(s->device, &render_pass_cinfo, NULL, &s->render_pass) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create Vulkan render pass.\n");
+        return false;
+    }
+
+#if 0
     u32 image_format = Vulkan__Target_Surface_Format;
     VkPipelineRenderingCreateInfo rendering_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -667,6 +772,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .pColorAttachmentFormats = &image_format,
         /*.depthAttachmentFormat = depthFormat*/
     };
+#endif
 
     VkPipelineMultisampleStateCreateInfo multisample_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
@@ -680,7 +786,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
 
     VkGraphicsPipelineCreateInfo pipeline_cinfo = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .pNext = &rendering_cinfo,
+        /*.pNext = &rendering_cinfo,*/
         .stageCount = 2,
         .pStages = shader_stages_cinfo,
         .pVertexInputState = &vertex_input_cinfo,
@@ -691,7 +797,9 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         /*.pDepthStencilState = &depthStencilState,*/
         .pColorBlendState = &color_blend_cinfo,
         .pDynamicState = &dynamic_state_cinfo,
-        .layout = s->pipeline_layout
+        .layout = s->pipeline_layout,
+        .renderPass = s->render_pass,
+        .subpass = 0,
     };
 
     if(vkCreateGraphicsPipelines(s->device, VK_NULL_HANDLE, 1, &pipeline_cinfo, NULL, &s->graphics_pipeline) != VK_SUCCESS){
@@ -701,6 +809,34 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
 
     vkDestroyShaderModule(s->device, frag_module, NULL);
     vkDestroyShaderModule(s->device, vert_module, NULL);
+
+    //
+    // Create the framebuffers
+    //
+
+    s->framebuffers = malloc(sizeof(VkFramebuffer) * s->swapchain_images_count);
+
+    for_count(u32, i, s->swapchain_images_count){
+        // For now, this is only the color attachment.
+        VkImageView attachments[] = {
+            s->swapchain_image_views[i],
+        };
+
+        VkFramebufferCreateInfo framebuffer_cinfo = {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .renderPass = s->render_pass,
+            .attachmentCount = Array_Len(attachments),
+            .pAttachments = attachments,
+            .width  = s->swapchain_extent.width,
+            .height = s->swapchain_extent.height,
+            .layers = 1,
+        };
+
+        if(vkCreateFramebuffer(s->device, &framebuffer_cinfo, NULL, &s->framebuffers[i]) != VK_SUCCESS){
+            fmt_msg_puts("ERROR: Unable to create Vulkan framebuffer.\n");
+            return false;
+        }
+    }
 
     VkCommandPoolCreateInfo cmd_pool_cinfo ={
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -731,8 +867,116 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
 Cbed_API void vulkan_draw_test_triangle(){
     Vulkan_State *s = &vulkan__state;
 
+    vkWaitForFences(s->device, 1, &s->fence_in_flight, VK_TRUE, UINT64_MAX);
+    vkResetFences(s->device, 1, &s->fence_in_flight);
+
+    u32 image_index;
+    // TODO: Can this fail?
+    vkAcquireNextImageKHR(s->device, s->swapchain, UINT64_MAX, s->semaphore_image_available, VK_NULL_HANDLE, &image_index);
+
+    VkCommandBuffer command_buffer = s->command_buffer;
+
+    vkResetCommandBuffer(command_buffer, 0);
+
+    VkCommandBufferBeginInfo cmd_begin_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        /*.flags = 0, // Optional*/
+        /*.pInheritanceInfo = NULL; // Optional*/
+    };
+
+    if(vkBeginCommandBuffer(command_buffer, &cmd_begin_cinfo) != VK_SUCCESS) {
+        fmt_msg_puts("ERROR: Unable to begin Vulkan command buffer.\n");
+        return;
+    }
+
+    // TODO: We only want to use a clear color if the render pass was created with
+    // VK_ATTACHMENT_LOAD_OP_CLEAR.
+    VkClearValue clear_color = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
+
+    VkRenderPassBeginInfo render_pass_begin = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass = s->render_pass,
+        .framebuffer = s->framebuffers[image_index],
+
+        .renderArea.offset = {0, 0},
+        .renderArea.extent = s->swapchain_extent,
+
+        .clearValueCount = 1,
+        .pClearValues = &clear_color,
+    };
+    // TODO: can this fail?
+    vkCmdBeginRenderPass(command_buffer, &render_pass_begin, VK_SUBPASS_CONTENTS_INLINE);
+
+    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s->graphics_pipeline);
+
+
+    VkViewport viewport = {
+        .x = 0.0f,
+        .y = 0.0f,
+        .width = s->swapchain_extent.width,
+        .height = s->swapchain_extent.height,
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f
+    };
+    vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+
+    VkRect2D scissor = {
+        .offset = {0, 0},
+        .extent = s->swapchain_extent,
+    };
+    vkCmdSetScissor(command_buffer, 0, 1, &scissor);
+
+    vkCmdDraw(command_buffer, 3, 1, 0, 0);
+    vkCmdEndRenderPass(command_buffer);
+
+    if(vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
+        fmt_msg_puts("ERROR: Failed to end Vulkan command buffer.\n");
+        return;
+    }
+
+    // NOTE: We're using VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT here in order to avoid
+    // explicitly handling subpass dependencies.
+    VkSemaphore wait_semaphores[] = {s->semaphore_image_available};
+    VkPipelineStageFlags wait_stages[] = {VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT};
+    VkSemaphore signal_semaphores[] = {s->semaphore_render_done};
+
+    VkSubmitInfo submit_info = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount = Array_Len(wait_semaphores),
+        .pWaitSemaphores = wait_semaphores,
+        .pWaitDstStageMask = wait_stages,
+
+        .commandBufferCount = 1,
+        .pCommandBuffers = &command_buffer,
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = signal_semaphores,
+    };
+
+    if(vkQueueSubmit(s->graphics_queue, 1, &submit_info, s->fence_in_flight) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to sumbit Vulkan queue.\n");
+        return;
+    }
+
+    VkSwapchainKHR swapchains[] = {s->swapchain};
+    VkPresentInfoKHR present_info = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = signal_semaphores,
+
+        .swapchainCount = Array_Len(swapchains),
+        .pSwapchains = swapchains,
+        .pImageIndices = &image_index,
+    };
+
+    vkQueuePresentKHR(s->graphics_queue, &present_info);
+}
+
+#if 0
+Cbed_API void vulkan_draw_test_triangle(){
+    Vulkan_State *s = &vulkan__state;
+
     // TODO: This is the only reason we're not getting spammed with sync errors. Figure out why.
-    vkDeviceWaitIdle(s->device);
+    /*vkDeviceWaitIdle(s->device);*/
 
     // Wait for any frames in flight to complete.
     vkWaitForFences(s->device, 1, &s->fences_frame_in_flight[s->frame_index], VK_TRUE, UINT64_MAX);
@@ -940,23 +1184,35 @@ Cbed_API void vulkan_draw_test_triangle(){
         .pImageIndices = &swapchain_image_index
     };
 
-
     vkQueuePresentKHR(s->graphics_queue, &present_info); // TODO: Can this fail?
+
 }
+#endif
 
 Cbed_API void vulkan_destroy(){
     Vulkan_State *s = &vulkan__state;
 
+    // Wait until all pending operations are completed before freeing resources.
     vkDeviceWaitIdle(s->device); // TODO: This can fail, but why check it?
 
     //
     // TODO: Are all of these null if invalid/not created?
     //
-#if 0
+#if 1
     vkDestroySemaphore(s->device, s->semaphore_image_available, NULL);
     vkDestroySemaphore(s->device, s->semaphore_render_done, NULL);
-    vkDestroyFence(s->device, s->fence_frame_in_flight, NULL);
+    vkDestroyFence(s->device, s->fence_in_flight, NULL);
 #endif
+
+    if(s->framebuffers){
+        for_count(u32, i, s->swapchain_images_count){
+            vkDestroyFramebuffer(s->device, s->framebuffers[i], NULL);
+        }
+        free(s->framebuffers);
+        s->framebuffers = NULL;
+    }
+
+    if(s->render_pass) vkDestroyRenderPass(s->device, s->render_pass, nullptr);
 
     if(s->command_pool){
         vkDestroyCommandPool(s->device, s->command_pool, NULL);

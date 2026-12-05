@@ -4,6 +4,10 @@
 // License:   Boost Software License 1.0 (https://www.boost.org/LICENSE_1_0.txt)
 //------------------------------------------------------------------------------
 
+/*
+TODO: Fix blitting errors along dest border.
+*/
+
 #include "cbed/common.c"
 #include "cbed/files.c"
 #include "cbed/img.c"
@@ -12,15 +16,18 @@
 #include "cbed/display.h"
 #include "cbed/os.c"
 
-#define Res_X 1024
-#define Res_Y 576
+#define Res_X 1280
+#define Res_Y 720
+
+/*#define Res_X 1024*/
+/*#define Res_Y 576*/
 
 // TODO: Doesn't
 typedef struct{
     u32 *pixels;
-    u32  width;
-    u32  height;
-    u32  line_advance;
+    int  width;
+    int  height;
+    int  line_advance;
 } Pixel_Buffer;
 
 typedef struct{
@@ -40,7 +47,7 @@ typedef struct{
     f32 *depth;
 } Blit_Target;
 
-u8 g_memory[8*1024*1024];
+u8 g_memory[16*1024*1024];
 u8 g_scratch[4*1024*1024];
 
 static Vec2 random_map_pos(Xorshift32 *rng){
@@ -74,19 +81,52 @@ static u32 tint_color(u32 ar, u32 br){
 static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, f32 z, Blit_Target *target){
     Pixel_Buffer *canvas = &target->color_buffer;
 
-    int start_x = (int)top_left.x;
-    int start_y = (int)top_left.y;
+    int dest_x = (int)top_left.x;
+    int dest_y = (int)top_left.y;
+    int canvas_w = (int)canvas->width;
+    int canvas_h = (int)canvas->height;
 
-    bool inside_canvas = start_x + sprite.width >= 0 && start_x < canvas->width
-                      && start_y + sprite.height >= 0 && start_y < canvas->height;
+    bool inside_canvas = dest_x < canvas_w && dest_x + sprite.width >= 0
+        && dest_y + sprite.height >= 0 && dest_y < canvas_h;
     if(!inside_canvas) return;
 
-    int min_x = MAX(0, start_x);
-    int min_y = MAX(0, start_y);
-    int max_x = MIN(start_x + (int)sprite.width, (int)canvas->width);
-    int max_y = MIN(start_y + (int)sprite.height, (int)canvas->height);
+    int src_x = 0;
+    if(dest_x < 0){
+        src_x = -dest_x;
+        dest_x = 0;
+    }
 
-    int canvas_w = (int)canvas->width;
+    int src_y = 0;
+    if(dest_y < 0){
+        src_y = -dest_y;
+        dest_y = 0;
+    }
+
+    assert(src_x < (int)sprite.width);
+    assert(src_y < (int)sprite.height);
+    int w = MIN(sprite.width - src_x, canvas.width - dest_x);
+    int h = MIN(sprite.height - src_y, canvas.height - dest_y);
+
+    u32 *src  = &sprite.data[src_x + src_y * sprite_w];
+    u32 *dest = &canvas.data[dest_x + dest_y * canvas_w];
+    u32 dest_stride = canvas_w - w;
+    u32 src_stride  = sprite_w - w;
+
+    for(int y = 0; y < h; y++){
+        for(int x = 0; x < w; x++){
+            u32 tinted_color = tint_color(color, *src++);
+            *dest = blend_colors_premultiplied_alpha(tinted_color, *dest);
+            dest++;
+        }
+        dest += dest_stride;
+        src  += src_stride;
+    }
+
+
+    int min_x = MAX(0, dest_x);
+    int min_y = MAX(0, dest_y);
+    int max_x = MIN(dest_x + sprite.width, canvas_w);
+    int max_y = MIN(dest_y + sprite.height, canvas_h);
 
     u32 *src   = sprite.pixels; // TODO: Sample from correct coordinates.
     u32 *dest  = &canvas->pixels[min_x + min_y * canvas_w];
@@ -96,11 +136,12 @@ static void blit_sprite(Pixel_Buffer sprite, Vec2 top_left, u32 tint, f32 z, Bli
 
     for(int y = min_y; y < max_y; y++){
         for(int x = min_x; x < max_x; x++){
-            if((*src) & 0x000000ff){
+            // Only process pixels where the alpha is non-zero, since only those pixels are
+            // visible
+            if((*src) & 0xff000000){
                 if(z > *depth){
                     *depth = z;
-
-                        *dest = tint_color(tint, *src);
+                    *dest = tint_color(tint, *src);
                 }
             }
 
@@ -161,7 +202,6 @@ int main(){
     for_count(u32, i, Array_Len(world.entities)){
         Entity *e = &world.entities[i];
         Vec2 p = random_map_pos(&rng);
-        // TODO: Random color
         e->color = color_from_v4(v4(
             random_percent(xs32_rand(&rng)),
             random_percent(xs32_rand(&rng)),
