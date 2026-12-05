@@ -60,9 +60,9 @@ typedef struct{
     VkSemaphore *semaphores_render_done; // This is the length of swapchain_images_count
     VkFence     fences_frame_in_flight[Vulkan__Frames_In_Flight_Max];
 #else
-    VkSemaphore semaphore_image_available;
-    VkSemaphore semaphore_render_done; // This is the length of swapchain_images_count
-    VkFence     fence_in_flight;
+    VkSemaphore  semaphore_image_available;
+    VkSemaphore *semaphores_render_done; // This is the length of swapchain_images_count
+    VkFence      fence_in_flight;
 #endif
 
     VkSwapchainKHR swapchain;
@@ -363,14 +363,6 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
 
     // TODO: Pick and store the target image format.
 
-    // TODO: These will need to be freed/recreated when rectreating the swapchain
-    s->semaphores_render_done = malloc(s->swapchain_images_count*sizeof(VkSemaphore));
-    for_count(u32, i, s->swapchain_images_count){
-        if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphores_render_done[i]) != VK_SUCCESS){
-            fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
-            return false;
-        }
-    }
 #else
 
     if(vkCreateFence(s->device, &fence_cinfo, NULL, &s->fence_in_flight) != VK_SUCCESS){
@@ -382,9 +374,13 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
         return false;
     }
 
-    if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphore_render_done) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
-        return false;
+    // TODO: These will need to be freed/recreated when rectreating the swapchain
+    s->semaphores_render_done = malloc(s->swapchain_images_count*sizeof(VkSemaphore));
+    for_count(u32, i, s->swapchain_images_count){
+        if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphores_render_done[i]) != VK_SUCCESS){
+            fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
+            return false;
+        }
     }
 
 #endif
@@ -487,7 +483,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .pfnUserCallback = vulkan__debug_msg_callback,
     };
 
-#if 0
+#if 1
     // Enable synchonization validation layer. Adapted from the following:
     // https://vulkan.lunarg.com/doc/sdk/1.4.350.0/windows/synchronization_usage.html
     VkBool32 verbose_validation = VK_TRUE;
@@ -938,7 +934,7 @@ Cbed_API void vulkan_draw_test_triangle(){
     // explicitly handling subpass dependencies.
     VkSemaphore wait_semaphores[] = {s->semaphore_image_available};
     VkPipelineStageFlags wait_stages[] = {VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT};
-    VkSemaphore signal_semaphores[] = {s->semaphore_render_done};
+    VkSemaphore signal_semaphores[] = {s->semaphores_render_done[image_index]};
 
     VkSubmitInfo submit_info = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -1200,7 +1196,12 @@ Cbed_API void vulkan_destroy(){
     //
 #if 1
     vkDestroySemaphore(s->device, s->semaphore_image_available, NULL);
-    vkDestroySemaphore(s->device, s->semaphore_render_done, NULL);
+
+    for_count(u32, i, s->swapchain_images_count){
+        vkDestroySemaphore(s->device, s->semaphores_render_done[i], NULL);
+    }
+    free(s->semaphores_render_done);
+    s->semaphores_render_done = NULL;
     vkDestroyFence(s->device, s->fence_in_flight, NULL);
 #endif
 
