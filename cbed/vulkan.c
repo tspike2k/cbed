@@ -36,7 +36,7 @@ TODO:
 #define Vulkan__Target_Surface_Format VK_FORMAT_B8G8R8A8_SRGB
 #define Vulkan__Target_Surface_Colorspace VK_COLORSPACE_SRGB_NONLINEAR_KHR
 
-#define Vulkan__Frames_In_Flight_Max 2
+#define Vulkan__Frames_In_Flight 2
 
 typedef struct{
     VkInstance       instance;
@@ -51,19 +51,12 @@ typedef struct{
     VkRenderPass     render_pass;
 
     VkCommandPool   command_pool;
-    VkCommandBuffer command_buffer;
+    VkCommandBuffer command_buffers[Vulkan__Frames_In_Flight];
+    VkSemaphore     semaphores_image_available[Vulkan__Frames_In_Flight];
+    VkSemaphore    *semaphores_render_done; // This is the length of swapchain_images_count
+    VkFence         fences_frame_in_flight[Vulkan__Frames_In_Flight];
 
     u32 frame_index;
-
-#if 0
-    VkSemaphore semaphore_image_available[Vulkan__Frames_In_Flight_Max];
-    VkSemaphore *semaphores_render_done; // This is the length of swapchain_images_count
-    VkFence     fences_frame_in_flight[Vulkan__Frames_In_Flight_Max];
-#else
-    VkSemaphore  semaphore_image_available;
-    VkSemaphore *semaphores_render_done; // This is the length of swapchain_images_count
-    VkFence      fence_in_flight;
-#endif
 
     VkSwapchainKHR swapchain;
     VkExtent2D     swapchain_extent;
@@ -349,29 +342,15 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
     };
 
 
-#if 0
-    for_count(u32, i, Vulkan__Frames_In_Flight_Max){
+    for_count(u32, i, Vulkan__Frames_In_Flight){
         if(vkCreateFence(s->device, &fence_cinfo, NULL, &s->fences_frame_in_flight[i]) != VK_SUCCESS){
             fmt_msg_puts("ERROR: Unable to cerate Vulkan fence.\n");
         }
 
-        if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphore_image_available[i]) != VK_SUCCESS){
+        if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphores_image_available[i]) != VK_SUCCESS){
             fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
             return false;
         }
-    }
-
-    // TODO: Pick and store the target image format.
-
-#else
-
-    if(vkCreateFence(s->device, &fence_cinfo, NULL, &s->fence_in_flight) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to cerate Vulkan fence.\n");
-    }
-
-    if(vkCreateSemaphore(s->device, &semaphore_cinfo, NULL, &s->semaphore_image_available) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to cerate Vulkan semaphore.\n");
-        return false;
     }
 
     // TODO: These will need to be freed/recreated when rectreating the swapchain
@@ -382,8 +361,6 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
             return false;
         }
     }
-
-#endif
 
     return true;
 }
@@ -849,10 +826,10 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = s->command_pool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1
+        .commandBufferCount = Array_Len(s->command_buffers)
     };
 
-    if(vkAllocateCommandBuffers(s->device, &cmd_buffer_cinfo, &s->command_buffer) != VK_SUCCESS){
+    if(vkAllocateCommandBuffers(s->device, &cmd_buffer_cinfo, s->command_buffers) != VK_SUCCESS){
         fmt_msg_puts("ERROR: Unable to create Vulkan command buffer.\n");
         return false;
     }
@@ -863,14 +840,18 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
 Cbed_API void vulkan_draw_test_triangle(){
     Vulkan_State *s = &vulkan__state;
 
-    vkWaitForFences(s->device, 1, &s->fence_in_flight, VK_TRUE, UINT64_MAX);
-    vkResetFences(s->device, 1, &s->fence_in_flight);
+    VkFence fence = s->fences_frame_in_flight[s->frame_index];
+
+    vkWaitForFences(s->device, 1, &fence, VK_TRUE, UINT64_MAX);
+    vkResetFences(s->device, 1, &fence);
 
     u32 image_index;
     // TODO: Can this fail?
-    vkAcquireNextImageKHR(s->device, s->swapchain, UINT64_MAX, s->semaphore_image_available, VK_NULL_HANDLE, &image_index);
+    VkSemaphore semaphore_image_available = s->semaphores_image_available[s->frame_index];
 
-    VkCommandBuffer command_buffer = s->command_buffer;
+    vkAcquireNextImageKHR(s->device, s->swapchain, UINT64_MAX, semaphore_image_available, VK_NULL_HANDLE, &image_index);
+
+    VkCommandBuffer command_buffer = s->command_buffers[s->frame_index];
 
     vkResetCommandBuffer(command_buffer, 0);
 
@@ -932,7 +913,7 @@ Cbed_API void vulkan_draw_test_triangle(){
 
     // NOTE: We're using VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT here in order to avoid
     // explicitly handling subpass dependencies.
-    VkSemaphore wait_semaphores[] = {s->semaphore_image_available};
+    VkSemaphore wait_semaphores[] = {semaphore_image_available};
     VkPipelineStageFlags wait_stages[] = {VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT};
     VkSemaphore signal_semaphores[] = {s->semaphores_render_done[image_index]};
 
@@ -948,7 +929,7 @@ Cbed_API void vulkan_draw_test_triangle(){
         .pSignalSemaphores = signal_semaphores,
     };
 
-    if(vkQueueSubmit(s->graphics_queue, 1, &submit_info, s->fence_in_flight) != VK_SUCCESS){
+    if(vkQueueSubmit(s->graphics_queue, 1, &submit_info, fence) != VK_SUCCESS){
         fmt_msg_puts("ERROR: Unable to sumbit Vulkan queue.\n");
         return;
     }
@@ -1148,7 +1129,7 @@ Cbed_API void vulkan_draw_test_triangle(){
         return;
     }
 
-    s->frame_index = (s->frame_index + 1) % Vulkan__Frames_In_Flight_Max;
+    s->frame_index = (s->frame_index + 1) % Vulkan__Frames_In_Flight;
 
 #if 0
     VkSubmitInfo submit_info = {
@@ -1194,16 +1175,16 @@ Cbed_API void vulkan_destroy(){
     //
     // TODO: Are all of these null if invalid/not created?
     //
-#if 1
-    vkDestroySemaphore(s->device, s->semaphore_image_available, NULL);
+    for_count(u32, i, Vulkan__Frames_In_Flight){
+        vkDestroySemaphore(s->device, s->semaphores_image_available[i], NULL);
+        vkDestroyFence(s->device, s->fences_frame_in_flight[i], NULL);
+    }
 
     for_count(u32, i, s->swapchain_images_count){
         vkDestroySemaphore(s->device, s->semaphores_render_done[i], NULL);
     }
     free(s->semaphores_render_done);
     s->semaphores_render_done = NULL;
-    vkDestroyFence(s->device, s->fence_in_flight, NULL);
-#endif
 
     if(s->framebuffers){
         for_count(u32, i, s->swapchain_images_count){
