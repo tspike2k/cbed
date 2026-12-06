@@ -22,7 +22,6 @@ TODO:
 
 #include "vulkan.h"
 #include "files.h" // TODO: This is only to load the test shader.
-#include "math.h"
 
 /*#define Vulkan__Target_API_Version VK_API_VERSION_1_3*/
 #define Vulkan__Target_API_Version VK_API_VERSION_1_1 // NOTE: We need at least 1.1 for VkPhysicalDeviceProperties2
@@ -58,16 +57,19 @@ typedef struct{
     VkPipeline       graphics_pipeline;
     VkRenderPass     render_pass;
 
+    VkDescriptorPool      descriptor_pool;
+    VkDescriptorSetLayout descriptor_set_layout;
+    VkDescriptorSet       descriptor_sets[Vulkan__Frames_In_Flight];
+
     VkCommandPool   command_pool;
     VkCommandBuffer command_buffers[Vulkan__Frames_In_Flight];
     VkSemaphore     semaphores_image_available[Vulkan__Frames_In_Flight];
     VkSemaphore    *semaphores_render_done; // This is the length of swapchain_images_count
     VkFence         fences_frame_in_flight[Vulkan__Frames_In_Flight];
+    Vulkan_Buffer   uniform_buffers[Vulkan__Frames_In_Flight];
 
-    VkBuffer        vertex_buffer;
-    VkDeviceMemory  vertex_buffer_memory;
-    VkBuffer        index_buffer;
-    VkDeviceMemory  index_buffer_memory;
+    Vulkan_Buffer   vertex_buffer;
+    Vulkan_Buffer   index_buffer;
 
     u32 frame_index;
 
@@ -80,11 +82,6 @@ typedef struct{
 
     Vulkan_Init_Params init_params; // Client data.
 } Vulkan_State;
-
-typedef struct{
-    Vec2 pos;
-    Vec3 color;
-} Vertex;
 
 static Vulkan_State vulkan__state;
 
@@ -471,8 +468,10 @@ static bool vulkan__find_memory_type_index(u32 type_bits, VkMemoryPropertyFlags 
     return result;
 }
 
-static bool vulkan__create_buffer(VkBuffer *buffer, VkDeviceMemory *memory, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, u32 size){
+static bool vulkan__create_buffer(Vulkan_Buffer *buffer, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, u32 size){
     Vulkan_State *s = &vulkan__state;
+
+    buffer->mapped_ptr = NULL;
 
     VkBufferCreateInfo vertex_buffer_cinfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -481,13 +480,13 @@ static bool vulkan__create_buffer(VkBuffer *buffer, VkDeviceMemory *memory, VkBu
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
 
-    if(vkCreateBuffer(s->device, &vertex_buffer_cinfo, NULL, buffer) != VK_SUCCESS){
+    if(vkCreateBuffer(s->device, &vertex_buffer_cinfo, NULL, &buffer->handle) != VK_SUCCESS){
         fmt_msg_puts("ERROR: Unable to create Vulkan vertex buffer\n");
         return false;
     }
 
     VkMemoryRequirements mem_requirements;
-    vkGetBufferMemoryRequirements(s->device, *buffer, &mem_requirements); // TODO: Can this fail?
+    vkGetBufferMemoryRequirements(s->device, buffer->handle, &mem_requirements); // TODO: Can this fail?
 
     u32 memory_type_index;
     if(!vulkan__find_memory_type_index(mem_requirements.memoryTypeBits, properties, &memory_type_index)){
@@ -501,13 +500,36 @@ static bool vulkan__create_buffer(VkBuffer *buffer, VkDeviceMemory *memory, VkBu
         .memoryTypeIndex = memory_type_index,
     };
 
-    if(vkAllocateMemory(s->device, &alloc_info, NULL, memory) != VK_SUCCESS){
+    if(vkAllocateMemory(s->device, &alloc_info, NULL, &buffer->memory) != VK_SUCCESS){
         fmt_msg_puts("ERROR: Unable to allocate memory for Vulkan vertex buffer.\n");
         return false;
     }
 
-    vkBindBufferMemory(s->device, *buffer, *memory, 0); // TODO: Can this fail?
+    vkBindBufferMemory(s->device, buffer->handle, buffer->memory, 0); // TODO: Can this fail?
     return true;
+}
+
+static void vulkan__map_buffer(Vulkan_Buffer *buffer){
+    Vulkan_State *s = &vulkan__state;
+    vkMapMemory(s->device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->mapped_ptr);
+}
+
+static void vulkan__unmap_buffer(Vulkan_Buffer *buffer){
+    Vulkan_State *s = &vulkan__state;
+    vkUnmapMemory(s->device, buffer->memory);
+    buffer->mapped_ptr = NULL;
+}
+
+static void vulkan__destroy_buffer(Vulkan_Buffer *buffer){
+    Vulkan_State *s = &vulkan__state;
+
+    if(buffer->mapped_ptr){
+        vulkan__unmap_buffer(buffer);
+        buffer->mapped_ptr = NULL;
+    }
+
+    vkDestroyBuffer(s->device, buffer->handle, NULL);
+    vkFreeMemory(s->device, buffer->memory, NULL);
 }
 
 Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
@@ -676,6 +698,28 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     }
 
     //
+    // Setup descriptor set layout
+    //
+
+    VkDescriptorSetLayoutBinding ubo_layout_binding = {
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+    };
+
+    VkDescriptorSetLayoutCreateInfo layout_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindings = &ubo_layout_binding,
+    };
+
+    if(vkCreateDescriptorSetLayout(s->device, &layout_cinfo, NULL, &s->descriptor_set_layout) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create Vulkan descriptor set layout.\n");
+        return false;
+    }
+
+    //
     // Pipeline creation
     //
 
@@ -800,6 +844,8 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     // "push constants"
     VkPipelineLayoutCreateInfo pipeline_layout_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1,
+        .pSetLayouts = &s->descriptor_set_layout
     };
 
     if(vkCreatePipelineLayout(s->device, &pipeline_layout_cinfo, NULL, &s->pipeline_layout) != VK_SUCCESS){
@@ -956,8 +1002,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     // NOTE: The use of VK_MEMORY_PROPERTY_HOST_COHERENT_BIT tells Vulkan to bypass things like
     // caching and apply writes to the memory as soon as possible. This can also be done
     // using vkFlushMappedMemoryRanges, which may have better performance.
-    if(!vulkan__create_buffer(&s->vertex_buffer, &s->vertex_buffer_memory,
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+    if(!vulkan__create_buffer(&s->vertex_buffer, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
         target_buffer_size
     )){
@@ -965,28 +1010,104 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     }
 
     // Fill the vertex buffer with data
-    void *mapped_ptr;
-    vkMapMemory(s->device, s->vertex_buffer_memory, 0, VK_WHOLE_SIZE, 0, &mapped_ptr);
-    memcpy(mapped_ptr, vulkan__test_vertices, target_buffer_size);
-    vkUnmapMemory(s->device, s->vertex_buffer_memory);
+    vulkan__map_buffer(&s->vertex_buffer);
+    memcpy(s->vertex_buffer.mapped_ptr, vulkan__test_vertices, target_buffer_size);
+    vulkan__unmap_buffer(&s->vertex_buffer);
 
     u32 index_buffer_size = Array_Len(vulkan__test_indeces) * sizeof(s16);
-    if(!vulkan__create_buffer(&s->index_buffer, &s->index_buffer_memory,
-        VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+    if(!vulkan__create_buffer(&s->index_buffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
         target_buffer_size
     )){
         return false;
     }
 
-    vkMapMemory(s->device, s->index_buffer_memory, 0, VK_WHOLE_SIZE, 0, &mapped_ptr);
-    memcpy(mapped_ptr, vulkan__test_indeces, index_buffer_size);
-    vkUnmapMemory(s->device, s->index_buffer_memory);
+    vulkan__map_buffer(&s->index_buffer);
+    memcpy(s->index_buffer.mapped_ptr, vulkan__test_indeces, index_buffer_size);
+    vulkan__unmap_buffer(&s->index_buffer);
+
+    //
+    // Create uniform buffers
+    //
+
+    for_count(u32, i, Array_Len(s->uniform_buffers)){
+        Vulkan_Buffer *buffer = &s->uniform_buffers[i];
+        if(!vulkan__create_buffer(buffer, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        sizeof(Shader_Constants))){
+            return false;
+        }
+        vulkan__map_buffer(buffer);
+    }
+
+    //
+    // Create descriptor pools
+    //
+
+    VkDescriptorPoolSize desc_pool_size = {
+        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorCount = Vulkan__Frames_In_Flight,
+    };
+
+    VkDescriptorPoolCreateInfo desc_pool_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .poolSizeCount = 1,
+        .pPoolSizes = &desc_pool_size,
+        .maxSets = Vulkan__Frames_In_Flight,
+    };
+
+    if(vkCreateDescriptorPool(s->device, &desc_pool_cinfo, NULL, &s->descriptor_pool) != VK_SUCCESS) {
+        fmt_msg_puts("ERROR: Failed to create Vulkan descriptor pool.\n");
+        return false;
+    }
+
+    //
+    // Create descriptor sets
+    //
+
+
+    VkDescriptorSetLayout desc_layouts[Vulkan__Frames_In_Flight];
+    for_count(u32, i, Array_Len(desc_layouts)){
+        desc_layouts[i] = s->descriptor_set_layout;
+    }
+
+    VkDescriptorSetAllocateInfo desc_alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = s->descriptor_pool,
+        .descriptorSetCount = Vulkan__Frames_In_Flight,
+        .pSetLayouts = desc_layouts,
+    };
+
+    if(vkAllocateDescriptorSets(s->device, &desc_alloc_info, s->descriptor_sets) != VK_SUCCESS) {
+        fmt_msg_puts("ERROR: Unable to allocate descriptor sets.\n");
+        return false;
+    }
+
+    for_count(u32, i, Vulkan__Frames_In_Flight){
+        VkDescriptorBufferInfo desc_buffer_info = {
+            .buffer = s->uniform_buffers[i].handle,
+            .offset = 0,
+            .range = sizeof(Shader_Constants),
+        };
+
+        VkWriteDescriptorSet descriptor_write = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = s->descriptor_sets[i],
+            .dstBinding = 0,
+            .dstArrayElement = 0,
+
+            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .descriptorCount = 1,
+            .pBufferInfo = &desc_buffer_info,
+        };
+
+        vkUpdateDescriptorSets(s->device, 1, &descriptor_write, 0, NULL);
+    }
 
     return true;
 }
 
-Cbed_API void vulkan_draw_test_triangle(){
+Cbed_API void vulkan_draw_test_triangle(Shader_Constants *constants){
     Vulkan_State *s = &vulkan__state;
 
     VkFence fence = s->fences_frame_in_flight[s->frame_index];
@@ -1052,10 +1173,15 @@ Cbed_API void vulkan_draw_test_triangle(){
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
 
     // Bind the vertex buffer
-    VkBuffer vertex_buffers[] = {s->vertex_buffer};
+    VkBuffer vertex_buffers[] = {s->vertex_buffer.handle};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(command_buffer, 0, 1, vertex_buffers, offsets);
-    vkCmdBindIndexBuffer(command_buffer, s->index_buffer, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdBindIndexBuffer(command_buffer, s->index_buffer.handle, 0, VK_INDEX_TYPE_UINT16);
+
+    // Bind the desciptor sets. This includes the uniform buffer.
+    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipeline_layout,
+        0, 1, &s->descriptor_sets[s->frame_index], 0, NULL
+    );
 
     u32 vertex_count = Array_Len(vulkan__test_vertices);
     /*vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);*/
@@ -1069,6 +1195,9 @@ Cbed_API void vulkan_draw_test_triangle(){
         fmt_msg_puts("ERROR: Failed to end Vulkan command buffer.\n");
         return;
     }
+
+    // Update shader uniforms
+    memcpy(s->uniform_buffers[s->frame_index].mapped_ptr, constants, sizeof(Shader_Constants));
 
     // NOTE: We're using VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT here in order to avoid
     // explicitly handling subpass dependencies.
@@ -1346,11 +1475,8 @@ Cbed_API void vulkan_destroy(){
     // Wait until all pending operations are completed before freeing resources.
     vkDeviceWaitIdle(s->device); // TODO: This can fail, but why check it?
 
-    vkDestroyBuffer(s->device, s->vertex_buffer, NULL);
-    vkFreeMemory(s->device, s->vertex_buffer_memory, NULL);
-
-    vkDestroyBuffer(s->device, s->index_buffer, NULL);
-    vkFreeMemory(s->device, s->index_buffer_memory, NULL);
+    vulkan__destroy_buffer(&s->vertex_buffer);
+    vulkan__destroy_buffer(&s->index_buffer);
 
     //
     // TODO: Are all of these null if invalid/not created?
@@ -1389,6 +1515,13 @@ Cbed_API void vulkan_destroy(){
     }
 
     vulkan__destroy_swapchain();
+
+    for_count(u32, i, Array_Len(s->uniform_buffers)){
+        vulkan__destroy_buffer(&s->uniform_buffers[i]);
+    }
+
+    vkDestroyDescriptorPool(s->device, s->descriptor_pool, NULL);
+    vkDestroyDescriptorSetLayout(s->device, s->descriptor_set_layout, NULL);
 
     if(s->device){
         vkDestroyDevice(s->device, NULL);

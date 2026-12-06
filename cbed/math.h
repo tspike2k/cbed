@@ -127,6 +127,9 @@ typedef struct{
 Cbed_API Mat4 mat4_mul(Mat4 a, Mat4 b);
 Cbed_API Mat4 mat4_transpose(Mat4 a);
 Cbed_API Mat4 mat4_translate(Vec3 offset);
+Cbed_API Mat4 mat4_rot_x(float angle_rad);
+Cbed_API Mat4 mat4_rot_y(float angle_rad);
+Cbed_API Mat4 mat4_rot_z(float angle_rad);
 
 #define Mat4_Identity ((Mat4){{ \
     {1, 0, 0, 0},               \

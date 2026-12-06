@@ -24,6 +24,8 @@
 #include "cbed/files.c"
 #include "cbed/obj.c"
 #include "cbed/img.c"
+#include "cbed/os.c"
+#include "cbed/math.c"
 
 u8 g_scratch[8*1024*1024];
 u8 g_temp[8*1024*1024];
@@ -38,7 +40,6 @@ typedef struct {
     Vec3 normal;
     Vec2 uv;
 } Vertex;
-#endif
 
 typedef struct{
     Mat4 projection;
@@ -47,6 +48,7 @@ typedef struct{
     Vec4 light_pos;
     u32 selected; // TODO: What is this for?
 } Shader_Constants;
+#endif
 
 int main(void){
     Buffer memory  = {g_memory, Array_Len(g_memory)};
@@ -54,8 +56,6 @@ int main(void){
     Buffer scratch = {g_scratch, Array_Len(g_scratch)};
 
     bool running = display_begin("Vulkan Test", 1024, 768, Display_Flag_Hardware_Render);
-
-    assert(sizeof(Shader_Constants) <= Constants_Buffer_Size);
 
 #if 0
     u32     mesh_vertices_count = 0;
@@ -129,6 +129,16 @@ int main(void){
     }
 #endif
 
+    Shader_Constants constants = {
+        .mat_model = Mat4_Identity,
+        .mat_view  = Mat4_Identity,
+        .mat_proj  = Mat4_Identity,
+    };
+
+    u64 timestamp_prev = os_timestamp_ns();
+
+    f32 t = 0;
+
     while(running){
         Event event;
         while(display_next_event(&event)){
@@ -146,9 +156,16 @@ int main(void){
             }
         }
 
-        vulkan_draw_test_triangle();
+        u64 timestamp_current = os_timestamp_ns();
+        f32 dt = ns_to_sec(timestamp_current - timestamp_prev);
+        timestamp_prev = timestamp_current;
 
-        //display_flip_backbuffer();
+        t += dt;
+
+        constants.mat_view = mat4_rot_z(t);
+
+        vulkan_draw_test_triangle(&constants);
+        display_flip_backbuffer();
         display_end_frame();
     }
     display_end();

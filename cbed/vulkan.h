@@ -8,14 +8,22 @@
 
 #include <vulkan/vulkan.h>
 #include "common.h"
+#include "math.h"
 
 #ifdef OS_Linux
 #  include <X11/Xlib.h>
 #endif
 
-#ifndef Constants_Buffer_Size
-#  define Constants_Buffer_Size 1024
-#endif
+typedef struct{
+    Vec2 pos;
+    Vec3 color;
+} Vertex;
+
+typedef struct{
+    Mat4 mat_model;
+    Mat4 mat_view;
+    Mat4 mat_proj;
+} Shader_Constants;
 
 typedef struct{
     VkImage        image;
