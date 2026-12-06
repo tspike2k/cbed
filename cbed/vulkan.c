@@ -17,6 +17,7 @@ TODO:
     on early exit. Or maybe do away with early exit entirely? We could do the old C way of
     "goto" an error label. If only C had defer, this would actually be quite easy.
     - Follow the "Swap chain recreation" section.
+    - Follow the "Staging buffer" chapter.
 */
 
 #include "vulkan.h"
@@ -65,6 +66,8 @@ typedef struct{
 
     VkBuffer        vertex_buffer;
     VkDeviceMemory  vertex_buffer_memory;
+    VkBuffer        index_buffer;
+    VkDeviceMemory  index_buffer_memory;
 
     u32 frame_index;
 
@@ -86,9 +89,14 @@ typedef struct{
 static Vulkan_State vulkan__state;
 
 static Vertex vulkan__test_vertices[] = {
-    {v2(0.0f, -0.5f), v3(0.0f, 1.0f, 1.0f)},
-    {v2(0.5f,  0.5f), v3(0.0f, 1.0f, 0.0f)},
-    {v2(-0.5f, 0.5f), v3(0.0f, 0.0f, 1.0f)}
+    {v2(-0.5f, -0.5f), v3(1.0f, 0.0f, 0.0f)},
+    {v2(0.5f, -0.5f), v3(0.0f, 1.0f, 0.0f)},
+    {v2(0.5f, 0.5f), v3(0.0f, 0.0f, 1.0f)},
+    {v2(-0.5f, 0.5f), v3(1.0f, 1.0f, 1.0f)}
+};
+
+static u16 vulkan__test_indeces[] = {
+    0, 1, 2, 2, 3, 0
 };
 
 // These are the required device extensions. After querying the physical device to ensure they
@@ -461,6 +469,45 @@ static bool vulkan__find_memory_type_index(u32 type_bits, VkMemoryPropertyFlags 
     }
 
     return result;
+}
+
+static bool vulkan__create_buffer(VkBuffer *buffer, VkDeviceMemory *memory, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, u32 size){
+    Vulkan_State *s = &vulkan__state;
+
+    VkBufferCreateInfo vertex_buffer_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = size,
+        .usage = usage,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+
+    if(vkCreateBuffer(s->device, &vertex_buffer_cinfo, NULL, buffer) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create Vulkan vertex buffer\n");
+        return false;
+    }
+
+    VkMemoryRequirements mem_requirements;
+    vkGetBufferMemoryRequirements(s->device, *buffer, &mem_requirements); // TODO: Can this fail?
+
+    u32 memory_type_index;
+    if(!vulkan__find_memory_type_index(mem_requirements.memoryTypeBits, properties, &memory_type_index)){
+        fmt_msg_puts("ERROR: Unable to find Vulkan memory type index.\n");
+        return false;
+    }
+
+    VkMemoryAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = mem_requirements.size,
+        .memoryTypeIndex = memory_type_index,
+    };
+
+    if(vkAllocateMemory(s->device, &alloc_info, NULL, memory) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to allocate memory for Vulkan vertex buffer.\n");
+        return false;
+    }
+
+    vkBindBufferMemory(s->device, *buffer, *memory, 0); // TODO: Can this fail?
+    return true;
 }
 
 Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
@@ -901,56 +948,40 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     }
 
     //
-    // Create vertex buffer
+    // Create vertex/index buffers
     //
 
     u32 target_buffer_size = sizeof(Vertex) * Array_Len(vulkan__test_vertices);
 
-    VkBufferCreateInfo vertex_buffer_cinfo = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = target_buffer_size,
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-    };
-
-    if(vkCreateBuffer(s->device, &vertex_buffer_cinfo, NULL, &s->vertex_buffer) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to create Vulkan vertex buffer\n");
-        return false;
-    }
-
-    VkMemoryRequirements mem_requirements;
-    vkGetBufferMemoryRequirements(s->device, s->vertex_buffer, &mem_requirements); // TODO: Can this fail?
-
     // NOTE: The use of VK_MEMORY_PROPERTY_HOST_COHERENT_BIT tells Vulkan to bypass things like
     // caching and apply writes to the memory as soon as possible. This can also be done
     // using vkFlushMappedMemoryRanges, which may have better performance.
-    u32 memory_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    u32 memory_type_index;
-    if(!vulkan__find_memory_type_index(mem_requirements.memoryTypeBits, memory_flags, &memory_type_index)){
-        fmt_msg_puts("ERROR: Unable to find Vulkan memory type index.\n");
+    if(!vulkan__create_buffer(&s->vertex_buffer, &s->vertex_buffer_memory,
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        target_buffer_size
+    )){
         return false;
     }
 
-    VkMemoryAllocateInfo alloc_info = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = mem_requirements.size,
-        .memoryTypeIndex = memory_type_index,
-    };
-
-    if(vkAllocateMemory(s->device, &alloc_info, NULL, &s->vertex_buffer_memory) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to allocate memory for Vulkan vertex buffer.\n");
-        return false;
-    }
-
-    vkBindBufferMemory(s->device, s->vertex_buffer, s->vertex_buffer_memory, 0); // TODO: Can this fail?
-
-    // Fill the buffer with data
+    // Fill the vertex buffer with data
     void *mapped_ptr;
     vkMapMemory(s->device, s->vertex_buffer_memory, 0, VK_WHOLE_SIZE, 0, &mapped_ptr);
     memcpy(mapped_ptr, vulkan__test_vertices, target_buffer_size);
     vkUnmapMemory(s->device, s->vertex_buffer_memory);
 
+    u32 index_buffer_size = Array_Len(vulkan__test_indeces) * sizeof(s16);
+    if(!vulkan__create_buffer(&s->index_buffer, &s->index_buffer_memory,
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+        target_buffer_size
+    )){
+        return false;
+    }
 
+    vkMapMemory(s->device, s->index_buffer_memory, 0, VK_WHOLE_SIZE, 0, &mapped_ptr);
+    memcpy(mapped_ptr, vulkan__test_indeces, index_buffer_size);
+    vkUnmapMemory(s->device, s->index_buffer_memory);
 
     return true;
 }
@@ -1024,9 +1055,13 @@ Cbed_API void vulkan_draw_test_triangle(){
     VkBuffer vertex_buffers[] = {s->vertex_buffer};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(command_buffer, 0, 1, vertex_buffers, offsets);
+    vkCmdBindIndexBuffer(command_buffer, s->index_buffer, 0, VK_INDEX_TYPE_UINT16);
 
     u32 vertex_count = Array_Len(vulkan__test_vertices);
-    vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);
+    /*vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);*/
+    vkCmdDrawIndexed(command_buffer, Array_Len(vulkan__test_indeces), 1, 0, 0, 0);
+
+    /*vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);*/
 
     vkCmdEndRenderPass(command_buffer);
 
@@ -1313,6 +1348,9 @@ Cbed_API void vulkan_destroy(){
 
     vkDestroyBuffer(s->device, s->vertex_buffer, NULL);
     vkFreeMemory(s->device, s->vertex_buffer_memory, NULL);
+
+    vkDestroyBuffer(s->device, s->index_buffer, NULL);
+    vkFreeMemory(s->device, s->index_buffer_memory, NULL);
 
     //
     // TODO: Are all of these null if invalid/not created?
