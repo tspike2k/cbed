@@ -6,8 +6,8 @@
 
 /*
 NOTE: This code is based on the following resource:
-https://www.howtovulkan.com/
 https://vulkan-tutorial.com/
+https://www.howtovulkan.com/
 */
 
 /*
@@ -16,10 +16,12 @@ TODO:
     - Greatly improve our cleanup code. Figure out how best to handle cleanup of resources
     on early exit. Or maybe do away with early exit entirely? We could do the old C way of
     "goto" an error label. If only C had defer, this would actually be quite easy.
+    - Follow the "Swap chain recreation" section.
 */
 
 #include "vulkan.h"
 #include "files.h" // TODO: This is only to load the test shader.
+#include "math.h"
 
 /*#define Vulkan__Target_API_Version VK_API_VERSION_1_3*/
 #define Vulkan__Target_API_Version VK_API_VERSION_1_1 // NOTE: We need at least 1.1 for VkPhysicalDeviceProperties2
@@ -28,6 +30,11 @@ TODO:
 // and should be usable on all devices that support Vulkan.
 // https://www.howtovulkan.com/#swapchain
 #define Vulkan__Target_Present_Mode VK_PRESENT_MODE_FIFO_KHR
+
+// Simple aliases to make attribute formats more intuitive.
+#define Vulkan__Format_Vec2 VK_FORMAT_R32G32_SFLOAT
+#define Vulkan__Format_Vec3 VK_FORMAT_R32G32B32_SFLOAT
+#define Vulkan__Format_Vec4 VK_FORMAT_R32G32B32A32_SFLOAT
 
 // TODO: According to https://www.howtovulkan.com/#swapchain, this pairing of surface format and
 // colorspace should be availible on all Vulkan capable devices. However, this is the only
@@ -56,6 +63,9 @@ typedef struct{
     VkSemaphore    *semaphores_render_done; // This is the length of swapchain_images_count
     VkFence         fences_frame_in_flight[Vulkan__Frames_In_Flight];
 
+    VkBuffer        vertex_buffer;
+    VkDeviceMemory  vertex_buffer_memory;
+
     u32 frame_index;
 
     VkSwapchainKHR swapchain;
@@ -68,7 +78,18 @@ typedef struct{
     Vulkan_Init_Params init_params; // Client data.
 } Vulkan_State;
 
+typedef struct{
+    Vec2 pos;
+    Vec3 color;
+} Vertex;
+
 static Vulkan_State vulkan__state;
+
+static Vertex vulkan__test_vertices[] = {
+    {v2(0.0f, -0.5f), v3(0.0f, 1.0f, 1.0f)},
+    {v2(0.5f,  0.5f), v3(0.0f, 1.0f, 0.0f)},
+    {v2(-0.5f, 0.5f), v3(0.0f, 0.0f, 1.0f)}
+};
 
 // These are the required device extensions. After querying the physical device to ensure they
 // are supported, we then use them when creating the logical device (the VkDevice).
@@ -423,6 +444,25 @@ static void vulkan__destroy_swapchain(){
     }
 }
 
+static bool vulkan__find_memory_type_index(u32 type_bits, VkMemoryPropertyFlags prop_flags, u32 *memory_index){
+    Vulkan_State *s = &vulkan__state;
+
+    VkPhysicalDeviceMemoryProperties properties;
+    vkGetPhysicalDeviceMemoryProperties(s->physical_device, &properties); // TODO: Can this fail?
+
+    bool result = false;
+    for_count(u32, i, properties.memoryTypeCount){
+        if(type_bits & (1 << i)
+        && (properties.memoryTypes[i].propertyFlags & prop_flags) == prop_flags){
+            result = true;
+            *memory_index = i;
+            break;
+        }
+    }
+
+    return result;
+}
+
 Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     Vulkan_State *s = &vulkan__state;
 
@@ -629,10 +669,36 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .pDynamicStates = dynamic_state,
     };
 
-    // NOTE: Since we're hardcoding the vertices inside the shader, we don't really
-    // have any formats to describe.
+    // Describe vertex attribues
+    VkVertexInputAttributeDescription attribute_desc[2] = {
+        {
+            .binding  = 0,
+            .location = 0,
+            .format = Vulkan__Format_Vec2,
+            .offset = Offset_Of(Vertex, pos),
+        },
+        {
+            .binding  = 0,
+            .location = 1,
+            .format = Vulkan__Format_Vec3,
+            .offset = Offset_Of(Vertex, color),
+        },
+    };
+
+    VkVertexInputBindingDescription binding_desc = {
+        .binding = 0,
+        .stride = sizeof(Vertex),
+        .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+    };
+
     VkPipelineVertexInputStateCreateInfo vertex_input_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &binding_desc,
+
+        .vertexAttributeDescriptionCount = Array_Len(attribute_desc),
+        .pVertexAttributeDescriptions = attribute_desc,
     };
 
     VkPipelineInputAssemblyStateCreateInfo input_assembly_cinfo = {
@@ -834,6 +900,58 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         return false;
     }
 
+    //
+    // Create vertex buffer
+    //
+
+    u32 target_buffer_size = sizeof(Vertex) * Array_Len(vulkan__test_vertices);
+
+    VkBufferCreateInfo vertex_buffer_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = target_buffer_size,
+        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+
+    if(vkCreateBuffer(s->device, &vertex_buffer_cinfo, NULL, &s->vertex_buffer) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create Vulkan vertex buffer\n");
+        return false;
+    }
+
+    VkMemoryRequirements mem_requirements;
+    vkGetBufferMemoryRequirements(s->device, s->vertex_buffer, &mem_requirements); // TODO: Can this fail?
+
+    // NOTE: The use of VK_MEMORY_PROPERTY_HOST_COHERENT_BIT tells Vulkan to bypass things like
+    // caching and apply writes to the memory as soon as possible. This can also be done
+    // using vkFlushMappedMemoryRanges, which may have better performance.
+    u32 memory_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    u32 memory_type_index;
+    if(!vulkan__find_memory_type_index(mem_requirements.memoryTypeBits, memory_flags, &memory_type_index)){
+        fmt_msg_puts("ERROR: Unable to find Vulkan memory type index.\n");
+        return false;
+    }
+
+    VkMemoryAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = mem_requirements.size,
+        .memoryTypeIndex = memory_type_index,
+    };
+
+    if(vkAllocateMemory(s->device, &alloc_info, NULL, &s->vertex_buffer_memory) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to allocate memory for Vulkan vertex buffer.\n");
+        return false;
+    }
+
+    vkBindBufferMemory(s->device, s->vertex_buffer, s->vertex_buffer_memory, 0); // TODO: Can this fail?
+
+    // Fill the buffer with data
+    void *mapped_ptr;
+    vkMapMemory(s->device, s->vertex_buffer_memory, 0, VK_WHOLE_SIZE, 0, &mapped_ptr);
+    memcpy(mapped_ptr, vulkan__test_vertices, target_buffer_size);
+    vkUnmapMemory(s->device, s->vertex_buffer_memory);
+
+
+
     return true;
 }
 
@@ -886,7 +1004,6 @@ Cbed_API void vulkan_draw_test_triangle(){
 
     vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s->graphics_pipeline);
 
-
     VkViewport viewport = {
         .x = 0.0f,
         .y = 0.0f,
@@ -903,7 +1020,14 @@ Cbed_API void vulkan_draw_test_triangle(){
     };
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
 
-    vkCmdDraw(command_buffer, 3, 1, 0, 0);
+    // Bind the vertex buffer
+    VkBuffer vertex_buffers[] = {s->vertex_buffer};
+    VkDeviceSize offsets[] = {0};
+    vkCmdBindVertexBuffers(command_buffer, 0, 1, vertex_buffers, offsets);
+
+    u32 vertex_count = Array_Len(vulkan__test_vertices);
+    vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);
+
     vkCmdEndRenderPass(command_buffer);
 
     if(vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
@@ -947,6 +1071,21 @@ Cbed_API void vulkan_draw_test_triangle(){
 
     vkQueuePresentKHR(s->graphics_queue, &present_info);
 }
+
+// TODO: Implement this.
+Cbed_API void vulkan_handle_resize(u32 width, u32 height){
+    Vulkan_State *s = &vulkan__state;
+
+    if(s->swapchain_extent.width == width && s->swapchain_extent.height == height)
+        return;
+
+    assert(0);
+
+    vkDeviceWaitIdle(s->device);
+    /*vulkan__destroy_swapchain();*/
+    /*vulkan_create_swapchain(width, height);*/
+}
+
 
 #if 0
 Cbed_API void vulkan_draw_test_triangle(){
@@ -1171,6 +1310,9 @@ Cbed_API void vulkan_destroy(){
 
     // Wait until all pending operations are completed before freeing resources.
     vkDeviceWaitIdle(s->device); // TODO: This can fail, but why check it?
+
+    vkDestroyBuffer(s->device, s->vertex_buffer, NULL);
+    vkFreeMemory(s->device, s->vertex_buffer_memory, NULL);
 
     //
     // TODO: Are all of these null if invalid/not created?

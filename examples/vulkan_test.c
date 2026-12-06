@@ -32,11 +32,13 @@ u8 g_memory[4*1024*1024];
 #define Window_W 512
 #define Window_H 512
 
+#if 0
 typedef struct {
     Vec3 pos;
     Vec3 normal;
     Vec2 uv;
 } Vertex;
+#endif
 
 typedef struct{
     Mat4 projection;
@@ -55,6 +57,7 @@ int main(void){
 
     assert(sizeof(Shader_Constants) <= Constants_Buffer_Size);
 
+#if 0
     u32     mesh_vertices_count = 0;
     Vertex *mesh_vertices = NULL;
     u16    *mesh_indeces  = NULL;
@@ -98,6 +101,7 @@ int main(void){
     u32 mesh_buffer_size = mesh_vertex_buffer_size + mesh_index_buffer_size;
 
     VkBufferUsageFlags mesh_usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+#endif
 
 #if 0
     // TODO: Should we call this vulkan_create_mapped_buffer?
