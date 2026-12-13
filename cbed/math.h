@@ -129,7 +129,7 @@ Cbed_API Mat4 mat4_transpose(Mat4 a);
 Cbed_API Mat4 mat4_translate(Vec3 offset);
 Cbed_API Mat4 mat4_rot_x(float angle_rad);
 Cbed_API Mat4 mat4_rot_y(float angle_rad);
-Cbed_API Mat4 mat4_rot_z(float angle_rad);
+Cbed_API Mat4 mat4_lookat(Vec3 camera_pos, Vec3 look_pos, Vec3 up_pos);
 
 #define Mat4_Identity ((Mat4){{ \
     {1, 0, 0, 0},               \

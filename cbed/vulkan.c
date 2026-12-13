@@ -827,6 +827,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .lineWidth = 1,
         /*.cullMode = VK_CULL_MODE_BACK_BIT,*/
         /*.frontFace = VK_FRONT_FACE_CLOCKWISE,*/
+        /*.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,*/
     };
 
     VkPipelineColorBlendAttachmentState color_blend_attachment = {

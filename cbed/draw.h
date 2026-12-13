@@ -54,6 +54,7 @@ Cbed_API void draw_set_camera(Camera* camera);
 Cbed_API Vec2 camera_project(Camera* camera, Vec3 world_p, float screen_w, float screen_h);
 Cbed_API Vec3 camera_unproject(Camera* camera, Vec2 screen_p, float screen_w, float screen_h);
 
+// TODO: Put these into math.c
 Cbed_API Mat4 invert_view_matrix(Mat4 view);
 Cbed_API Mat4 make_lookat_matrix(Vec3 camera_pos, Vec3 look_pos, Vec3 up_pos);
 Cbed_API Draw_XForm orthographic_projection(Rect bounds, float n, float f);

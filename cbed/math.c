@@ -475,6 +475,25 @@ Cbed_API Mat4 mat4_rot_z(float angle_rad){
     return result;
 }
 
+Cbed_API Mat4 mat4_lookat(Vec3 camera_pos, Vec3 look_pos, Vec3 up_pos){
+    Vec3 look_dir = v3_normalize(v3_sub(look_pos, camera_pos));
+    Vec3 up_dir   = up_pos;
+
+    Vec3 right_dir   = v3_normalize(cross(look_dir, up_dir));
+    Vec3 perp_up_dir = cross(right_dir, look_dir);
+
+    Mat4 result = {{
+        {right_dir.x, perp_up_dir.x, -look_dir.x, 0},
+        {right_dir.y, perp_up_dir.y, -look_dir.y, 0},
+        {right_dir.z, perp_up_dir.z, -look_dir.z, 0},
+        {0,           0,             0,           1},
+    }};
+
+    camera_pos = v3_muls(camera_pos, -1);
+    result = mat4_mul(mat4_transpose(result), mat4_translate(camera_pos));
+    return result;
+}
+
 Cbed_API u64 round_up_power_of_two(u64 n){
     // TODO: Use the modern way, which uses __builtin_clz.
     // NOTE: Adapted from here:
