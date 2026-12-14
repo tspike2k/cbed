@@ -121,12 +121,34 @@ static Mat4 mat4_orthographic(Rect bounds, float near, float far){
 // Sources:
 // https://johannesugb.github.io/gpu-programming/setting-up-a-proper-vulkan-projection-matrix/
 
+static bool texture_from_file(Vulkan_Image *image, const char *file_name, Buffer *temp, Buffer *scratch){
+    bool succeeded = false;
+
+    Buffer temp_restore = *temp;
+    Buffer scratch_restore = *scratch;
+
+    Img_Pixels pixels = img_load_tga(file_name, temp, scratch);
+    if(pixels.data && vulkan_load_texture(pixels.data, pixels.width, pixels.height, image)){
+        succeeded = true;
+    }
+
+    *temp = temp_restore;
+    *scratch = scratch_restore;
+
+    return succeeded;
+}
+
 int main(void){
     Buffer memory  = {g_memory, Array_Len(g_memory)};
     Buffer temp    = {g_temp, Array_Len(g_temp)};
     Buffer scratch = {g_scratch, Array_Len(g_scratch)};
 
     bool running = display_begin("Vulkan Test", 1024, 768, Display_Flag_Hardware_Render);
+
+    Vulkan_Image texture = {0};
+    if(!texture_from_file(&texture, "./bin/benrath.tga", &temp, &scratch)){
+        running = false;
+    }
 
 #if 0
     u32     mesh_vertices_count = 0;
@@ -301,6 +323,9 @@ int main(void){
         display_flip_backbuffer();
         display_end_frame();
     }
+
+    vulkan_unload_image(&texture);
+
     display_end();
     return 0;
 }

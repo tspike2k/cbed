@@ -149,6 +149,140 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL vulkan__debug_msg_callback(
     return VK_FALSE;
 }
 
+static VkCommandBuffer vulkan__begin_blocking_commands(void){
+    Vulkan_State *s = &vulkan__state;
+
+    VkCommandBufferAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandPool = s->command_pool,
+        .commandBufferCount = 1
+    };
+
+    VkCommandBuffer result = NULL;
+    if(vkAllocateCommandBuffers(s->device, &alloc_info, &result) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to allocate Vulkan command buffer.\n");
+        return NULL;
+    }
+
+    VkCommandBufferBeginInfo begin_info = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+
+    if(vkBeginCommandBuffer(result, &begin_info) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to begin Vulkan command buffer.\n");
+        vkFreeCommandBuffers(s->device, s->command_pool, 1, &result);
+        return NULL;
+    }
+
+    return result;
+}
+
+static void vulkan__end_blocking_commands(VkCommandBuffer command_buffer){
+    Vulkan_State *s = &vulkan__state;
+
+    vkEndCommandBuffer(command_buffer);
+
+    VkSubmitInfo submit_info = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &command_buffer,
+    };
+    vkQueueSubmit(s->graphics_queue, 1, &submit_info, VK_NULL_HANDLE);
+
+    vkQueueWaitIdle(s->graphics_queue);
+    vkFreeCommandBuffers(s->device, s->command_pool, 1, &command_buffer);
+}
+
+static void vulkan__copy_buffer_to_image(VkBuffer buffer, VkImage image, u32 width, u32 height){
+    VkCommandBuffer command_buffer = vulkan__begin_blocking_commands();
+
+    VkBufferImageCopy copy_info = {
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .imageSubresource.mipLevel = 0,
+        .imageSubresource.baseArrayLayer = 0,
+        .imageSubresource.layerCount = 1,
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {
+            width,
+            height,
+            1
+        },
+    };
+
+    vkCmdCopyBufferToImage(
+        command_buffer, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1, &copy_info
+    );
+
+    vulkan__end_blocking_commands(command_buffer);
+}
+
+static void vulkan__copy_buffer(VkBuffer src, VkBuffer dest, VkDeviceSize bytes){
+    VkCommandBuffer command_buffer = vulkan__begin_blocking_commands();
+
+    VkBufferCopy copy_info = {
+        .size = bytes
+    };
+
+    vkCmdCopyBuffer(command_buffer, src, dest, 1, &copy_info);
+    vulkan__end_blocking_commands(command_buffer);
+}
+
+static void transition_image_layout(VkImage image, VkFormat format, VkImageLayout src_layout,
+VkImageLayout dest_layout){
+    VkCommandBuffer command_buffer = vulkan__begin_blocking_commands();
+
+    VkImageMemoryBarrier barrier = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .oldLayout = src_layout,
+        .newLayout = dest_layout,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+
+        .image = image,
+        .subresourceRange = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+
+        .srcAccessMask = 0, // TODO
+        .dstAccessMask = 0, // TODO
+    };
+
+    VkPipelineStageFlags src_stage;
+    VkPipelineStageFlags dest_stage;
+    if(src_layout  == VK_IMAGE_LAYOUT_UNDEFINED
+    && dest_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL){
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        dest_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    }
+    else if(src_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+    &&     dest_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        dest_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    }
+    else {
+        assert(0);
+    }
+
+
+    vkCmdPipelineBarrier(command_buffer, src_stage, dest_stage, 0, 0, NULL, 0, NULL, 1, &barrier);
+
+    vulkan__end_blocking_commands(command_buffer);
+}
+
 static bool vulkan__device_supports_required_extensions(VkPhysicalDevice device){
     bool supported = false;
 
@@ -1251,6 +1385,112 @@ Cbed_API void vulkan_handle_resize(u32 width, u32 height){
     vkDeviceWaitIdle(s->device);
     /*vulkan__destroy_swapchain();*/
     /*vulkan_create_swapchain(width, height);*/
+}
+
+static bool vulkan__create_image(u32 width, u32 height, VkFormat format, VkImageTiling tiling,
+VkImageUsageFlags usage, VkMemoryPropertyFlags properties, Vulkan_Image *image){
+    Vulkan_State *s = &vulkan__state;
+
+    // _TRANSFER_DST_BIT means allows us to upload the pixels data to the image.
+    // _SAMPLED_BIT means we'll be using this image as a texture that will be sampled by a shader.
+    // _SHARING_MODE_EXCLUSIVE means this image will only be accessed by a single queue family.
+    VkImageCreateInfo image_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format    = format,
+        .tiling    = tiling,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+
+        .usage = usage,
+        .extent.width  = width,
+        .extent.height = height,
+        .extent.depth = 1,
+        .mipLevels    = 1,
+        .arrayLayers  = 1,
+    };
+
+    if(vkCreateImage(s->device, &image_cinfo, NULL, &image->image) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create image from pixels.\n");
+        return false;
+    }
+
+    VkMemoryRequirements memory_requirements;
+    vkGetImageMemoryRequirements(s->device, image->image, &memory_requirements); // TODO: Can this fail?
+
+    u32 memory_type_index;
+    if(!vulkan__find_memory_type_index(memory_requirements.memoryTypeBits, properties, &memory_type_index)){
+        fmt_msg_puts("ERROR: Unable to find Vulkan memory type index for image.\n");
+        return false;
+    }
+
+    VkMemoryAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize  = memory_requirements.size,
+        .memoryTypeIndex = memory_type_index
+    };
+
+    if(vkAllocateMemory(s->device, &alloc_info, NULL, &image->memory) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Vulkan unable to allocate memory for image.\n");
+        return false;
+    }
+
+    vkBindImageMemory(s->device, image->image, image->memory, 0);
+    return true;
+}
+
+Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Image *image){
+    Vulkan_State *s = &vulkan__state;
+
+    u32 img_bytes = width*height*sizeof(u32);
+
+    Vulkan_Buffer staging;
+    if(!vulkan__create_buffer(&staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        img_bytes
+    )){
+        return false;
+    }
+
+    vulkan__map_buffer(&staging);
+    memcpy(staging.mapped_ptr, pixels, img_bytes);
+    vulkan__unmap_buffer(&staging);
+
+    if(!vulkan__create_image(width, height, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+    VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+    image)){
+        vulkan__destroy_buffer(&staging);
+        return false;
+    }
+
+    transition_image_layout(image->image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+    );
+
+    vulkan__copy_buffer_to_image(staging.handle, image->image, width, height);
+    transition_image_layout(image->image, VK_FORMAT_R8G8B8A8_SRGB,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    );
+
+    // TODO: Is it safe to destroy the buffer now? How do we know when the image transfer is
+    // done?
+    vulkan__destroy_buffer(&staging);
+    return true;
+}
+
+Cbed_API void vulkan_unload_image(Vulkan_Image *image){
+    Vulkan_State *s = &vulkan__state;
+
+    if(image->image){
+        vkDestroyImage(s->device, image->image, NULL);
+        image->image = NULL;
+    }
+
+    if(image->memory){
+        vkFreeMemory(s->device, image->memory, NULL);
+        image->memory = NULL;
+    }
 }
 
 Cbed_API void vulkan_destroy(){
