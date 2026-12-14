@@ -34,22 +34,6 @@ u8 g_memory[4*1024*1024];
 #define Window_W 512
 #define Window_H 512
 
-#if 0
-typedef struct {
-    Vec3 pos;
-    Vec3 normal;
-    Vec2 uv;
-} Vertex;
-
-typedef struct{
-    Mat4 projection;
-    Mat4 view;
-    Mat4 model[3]; // TODO: Why 3?
-    Vec4 light_pos;
-    u32 selected; // TODO: What is this for?
-} Shader_Constants;
-#endif
-
 Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
 #if 0
     // NOTE: This one works pretty well for OpenGL. However, it doesn't work for Vulkan.
@@ -67,28 +51,20 @@ Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
         {0, 0, d, 0},
     }};
 #else
-    f32 e = tan(fov*0.5f); // focal length
+    f32 e = tan(fov*0.5f);
 
-    f32 a = 1.0f / (aspect_ratio*e);
-    f32 b = -(1.0f / e);
-    f32 c = ((f+n) / (f-n));
-    f32 d = ((f*n)/(f-n));
+    // NOTE: This is close, but still doesn't look right.
+    f32 a = 1.0f / (e * aspect_ratio);
+    f32 b = 1.0f / e;
+    f32 c = f / (f-n);
+    f32 d = -((f*n)/(f-n));
 
-#if 0
     Mat4 result = {{
         {a, 0,  0,  0},
         {0, b,  0,  0},
-        {0, 0, c, -1},
-        {0, 0, d,  0},
+        {0, 0, c, d},
+        {0, 0, 1, 0},
     }};
-#else
-    Mat4 result = {{
-        {a, 0, 0,  0},
-        {0, b, 0,  0},
-        {0, 0, c, -1},
-        {0, 0, d,  1},
-    }};
-#endif
 
 #endif
 
@@ -107,20 +83,27 @@ Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
     return result;
 }
 
-static Mat4 mat4_orthographic(Rect bounds, float n, float f){
+static Mat4 mat4_orthographic(Rect bounds, float near, float far){
     // Orthographic adapted from here:
     // https://songho.ca/opengl/gl_projectionmatrix.html#ortho
     // https://en.wikipedia.org/wiki/Orthographic_projection
-    f32 l = bounds.center.x - bounds.extents.x;
-    f32 r = bounds.center.x + bounds.extents.x;
-    f32 t = bounds.center.y + bounds.extents.y;
-    f32 b = bounds.center.y - bounds.extents.y;
+    f32 left   = - bounds.extents.x;
+    f32 right  = + bounds.extents.x;
+    f32 top    = - bounds.extents.y;
+    f32 bottom = + bounds.extents.y;
+
+    f32 a = 2.0f / (right - left);
+    f32 b = (2.0f / (top - bottom));
+    f32 c = -(1.0f / (near - far));
+    f32 x = -((right + left) / (right - left));
+    f32 y = -((top + bottom) / (top - bottom));
+    f32 z = -(near / (near - far));
 
     Mat4 result = {{
-        {2.0f / (r-l), 0,            0,             -(r+l)/(r-l)},
-        {0,            2.0f / (t-b), 0,             -(t+b)/(t-b)},
-        {0,            0,            -(f-n), -(f+n)/(f-n)},
-        {0,            0,            0,             1},
+        {a, 0, 0, x},
+        {0, b, 0, y},
+        {0, 0, c, z},
+        {0, 0, 0, 1},
     }};
     return result;
 }
@@ -223,11 +206,6 @@ int main(void){
     // -y points left, and +z points upwards.
     Vec3 up_vector = v3(0, 0, 1);
 
-    Rect screen_bounds = {
-        v2(0, 0),
-        v2_muls(v2(1, 1), 0.5f),
-    };
-
     Vec3 camera_polar = v3(90, -45, 1);
     int camera_zoom_dir = 0;
 
@@ -288,22 +266,31 @@ int main(void){
             printf("z: %f\n", camera_polar.z);
         }
 
+        /*Rect ortho_bounds = rect_from_min_wh(v2(0, 0), 0.5f + camera_polar.z, 0.5f + camera_polar.z);*/
+        Rect ortho_bounds = {v2(0, 0), v2(0.5f + camera_polar.z, 0.5f + camera_polar.z)};
+
         Vec3 camera_target = v3(0, 0, 0);
-        Vec3 camera_world = polar_to_world(camera_polar, camera_target);
-        /*Vec3 camera_world = v3(2, 2, 2);*/
+        /*Vec3 camera_world = polar_to_world(camera_polar, camera_target);*/
+        Vec3 camera_world = v3(2, 2-t, 2);
 
         t += dt;
-        /*f32 aspect_ratio = ((f32)Window_W) / ((f32)Window_H);*/
-        f32 aspect_ratio = ((f32)Window_H)/ ((f32)Window_W);
+        f32 aspect_ratio = ((f32)Window_W) / ((f32)Window_H);
+        /*f32 aspect_ratio = ((f32)Window_H)/ ((f32)Window_W);*/
 
-        Mat4 x_form = mat4_translate(v3(0, 0, 0.2));
-        x_form = mat4_mul(x_form, mat4_rot_z(0.25f*t*deg_to_rad(90)));
+        /*Mat4 x_form = mat4_rot_z(0.25f*t*deg_to_rad(90));*/
+        Mat4 x_form = Mat4_Identity;
 
         constants.mat_model   = x_form;
+        constants.mat_view  = mat4_translate(camera_world);
         constants.mat_view  = mat4_lookat(camera_world, camera_target, up_vector);
-        /*constants.mat_proj  = mat4_orthographic(screen_bounds, 0.1f, 10.0f);*/
-        /*constants.mat_proj  = mat4_perspective(deg_to_rad(45), aspect_ratio, 0.1f, 10.0f);*/
-        /*constants.mat_proj  = mat4_scale(v3(cos(t), cos(t), 1));*/
+        /*constants.mat_proj  = mat4_orthographic(ortho_bounds, 0.1f, 10.0f);*/
+        constants.mat_proj  = mat4_perspective(deg_to_rad(90), aspect_ratio, 0.1f, 10.0f);
+
+        // NOTE: Vulkan uses column-major matrices while our math library uses row-major.
+        // We can make it compatible with Vulkan by transposing each matrix.
+        constants.mat_model = mat4_transpose(constants.mat_model);
+        constants.mat_view  = mat4_transpose(constants.mat_view);
+        constants.mat_proj  = mat4_transpose(constants.mat_proj);
 
         vulkan_draw_test_triangle(&constants);
         display_flip_backbuffer();

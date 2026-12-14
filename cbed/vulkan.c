@@ -823,8 +823,10 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     VkPipelineRasterizationStateCreateInfo raster_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .depthClampEnable = VK_FALSE,
+        /*.depthClampEnable = VK_TRUE,*/
         .polygonMode = VK_POLYGON_MODE_FILL,
         .lineWidth = 1,
+        .cullMode = VK_CULL_MODE_NONE,
         /*.cullMode = VK_CULL_MODE_BACK_BIT,*/
         /*.frontFace = VK_FRONT_FACE_CLOCKWISE,*/
         /*.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,*/
@@ -1162,8 +1164,8 @@ Cbed_API void vulkan_draw_test_triangle(Shader_Constants *constants){
         .y = 0.0f,
         .width = s->swapchain_extent.width,
         .height = s->swapchain_extent.height,
-        .minDepth = 0.0f,
-        .maxDepth = 1.0f
+        .minDepth = 0,
+        .maxDepth = 1
     };
     vkCmdSetViewport(command_buffer, 0, 1, &viewport);
 
@@ -1250,225 +1252,6 @@ Cbed_API void vulkan_handle_resize(u32 width, u32 height){
     /*vulkan__destroy_swapchain();*/
     /*vulkan_create_swapchain(width, height);*/
 }
-
-
-#if 0
-Cbed_API void vulkan_draw_test_triangle(){
-    Vulkan_State *s = &vulkan__state;
-
-    // TODO: This is the only reason we're not getting spammed with sync errors. Figure out why.
-    /*vkDeviceWaitIdle(s->device);*/
-
-    // Wait for any frames in flight to complete.
-    vkWaitForFences(s->device, 1, &s->fences_frame_in_flight[s->frame_index], VK_TRUE, UINT64_MAX);
-    vkResetFences(s->device, 1, &s->fences_frame_in_flight[s->frame_index]); // Reset the fence once we're done waiting
-
-    // TODO: Can this fail?
-    u32 swapchain_image_index = 0;
-    // TODO: This can return VK_ERROR_OUT_OF_DATE_KHR, which requires the swapchain be rebuilt.
-    // It's not something that should result in aborting the application.
-    vkAcquireNextImageKHR(s->device, s->swapchain, UINT64_MAX, s->semaphore_image_available[s->frame_index], VK_NULL_HANDLE, &swapchain_image_index);
-
-    u32 window_w = s->init_params.window_width;
-    u32 window_h = s->init_params.window_height;
-
-    VkClearValue clear_value = {
-        .color = {{0.0f, 0.0f, 0.2f, 1.0f}}
-    };
-
-    VkRenderingAttachmentInfo color_attachment_info = {
-        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-        .imageView = s->swapchain_image_views[swapchain_image_index],
-        .imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue = clear_value
-    };
-
-#if 0
-    VkRenderingAttachmentInfo depth_attachment_info = {
-        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-        .imageView = depthImageView,
-        .imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-        .clearValue = {.depthStencil = {1.0f,  0}}
-    };
-#endif
-
-    VkRenderingInfo rendering_info = {
-        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-        .renderArea = {
-            .extent = {.width = window_w, .height = window_h } // TODO: Why not swapchain extents?
-        },
-        .layerCount = 1,
-        .colorAttachmentCount = 1,
-        .pColorAttachments = &color_attachment_info,
-        /*.pDepthAttachment = &depthAttachmentInfo*/
-    };
-
-    VkCommandBuffer command_buffer = s->command_buffer;
-    vkResetCommandBuffer(command_buffer, 0); // TODO: Can this fail?
-
-    VkCommandBufferBeginInfo cmd_begin_cinfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        /*.flags = 0, // Optional*/
-        /*.pInheritanceInfo = NULL; // Optional*/
-    };
-
-    if(vkBeginCommandBuffer(command_buffer, &cmd_begin_cinfo) != VK_SUCCESS) {
-        fmt_msg_puts("ERROR: Unable to begin Vulkan command buffer.\n");
-        return;
-    }
-
-    // We need to be able to "transition image layouts" for a given swapchain images's
-    // color and depth buffers.
-    // TODO: What does "transition image layouts" even mean?
-    VkImageMemoryBarrier2 outputBarriers[] = {
-        {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            .srcAccessMask = 0,
-            .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-            .image = s->swapchain_images[swapchain_image_index],
-            .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1 }
-        },
-#if 0
-        {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
-            .dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-            .image = depthImage,
-            .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, .levelCount = 1, .layerCount = 1 }
-        }
-#endif
-    };
-
-    VkDependencyInfo barrierDependencyInfo = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = Array_Len(outputBarriers),
-        .pImageMemoryBarriers = outputBarriers
-    };
-    vkCmdPipelineBarrier2(command_buffer, &barrierDependencyInfo); // TODO: Can this fail?
-
-
-    vkCmdBeginRendering(command_buffer, &rendering_info); // TODO: Can this fail?
-
-    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s->graphics_pipeline);
-
-    VkViewport viewport = {
-        .x = 0.0f,
-        .y = 0.0f,
-        .width = s->swapchain_extent.width,
-        .height = s->swapchain_extent.height,
-        .minDepth = 0.0f,
-        .maxDepth = 1.0f
-    };
-    vkCmdSetViewport(command_buffer, 0, 1, &viewport);
-
-    VkRect2D scissor = {
-        .offset = {0, 0},
-        .extent = s->swapchain_extent,
-    };
-    vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-    vkCmdDraw(command_buffer, 3, 1, 0, 0);
-
-    vkCmdEndRendering(command_buffer); // TODO: Can this fail?
-
-    VkImageMemoryBarrier2 barrierPresent = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .dstAccessMask = 0,
-        .oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-        .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        .image = s->swapchain_images[swapchain_image_index],
-        .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1 }
-    };
-    VkDependencyInfo barrierPresentDependencyInfo = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrierPresent
-    };
-    vkCmdPipelineBarrier2(command_buffer, &barrierPresentDependencyInfo); // TODO: Can this fail?
-
-    if(vkEndCommandBuffer(command_buffer) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to end Vulkan command buffer.\n");
-        return;
-    }
-
-    VkSemaphoreSubmitInfo waitSemaphoreInfo = {
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .semaphore = s->semaphore_image_available[s->frame_index],
-        .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-    };
-    VkCommandBufferSubmitInfo commandBufferSubmitInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-        .commandBuffer = command_buffer
-    };
-    VkSemaphoreSubmitInfo signalSemaphoreInfo = {
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .semaphore = s->semaphores_render_done[swapchain_image_index],
-        .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-    };
-    VkSubmitInfo2 submitInfo = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .waitSemaphoreInfoCount = 1,
-        .pWaitSemaphoreInfos = &waitSemaphoreInfo,
-        .commandBufferInfoCount = 1,
-        .pCommandBufferInfos = &commandBufferSubmitInfo,
-        .signalSemaphoreInfoCount = 1,
-        .pSignalSemaphoreInfos = &signalSemaphoreInfo,
-    };
-    if(vkQueueSubmit2(s->graphics_queue, 1, &submitInfo, s->fences_frame_in_flight[s->frame_index]) != VK_SUCCESS){
-        fmt_msg_puts("Unable to submit Vulkan queue.\n");
-        return;
-    }
-
-    s->frame_index = (s->frame_index + 1) % Vulkan__Frames_In_Flight;
-
-#if 0
-    VkSubmitInfo submit_info = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .waitSemaphoreCount = Array_Len(wait_semaphores),
-        .pWaitSemaphores = wait_semaphores,
-        .pWaitDstStageMask = wait_stages,
-
-        .commandBufferCount = 1,
-        .pCommandBuffers = &command_buffer,
-
-        .signalSemaphoreCount = Array_Len(signal_semaphores),
-        .pSignalSemaphores = signal_semaphores
-    };
-
-    if(vkQueueSubmit(s->graphics_queue, 1, &submit_info, s->fence_frame_in_flight) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to submit Vulkan draw command buffer.\n");
-    }
-#endif
-
-    VkSwapchainKHR swapchains[] = {s->swapchain};
-    VkPresentInfoKHR present_info = {
-        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-        .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &s->semaphores_render_done[swapchain_image_index],
-
-        .swapchainCount = Array_Len(swapchains),
-        .pSwapchains   = swapchains,
-        .pImageIndices = &swapchain_image_index
-    };
-
-    vkQueuePresentKHR(s->graphics_queue, &present_info); // TODO: Can this fail?
-
-}
-#endif
 
 Cbed_API void vulkan_destroy(){
     Vulkan_State *s = &vulkan__state;

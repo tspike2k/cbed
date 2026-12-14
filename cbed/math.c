@@ -482,12 +482,27 @@ Cbed_API Mat4 mat4_lookat(Vec3 camera_pos, Vec3 look_pos, Vec3 up_pos){
     Vec3 right_dir   = v3_normalize(cross(look_dir, up_dir));
     Vec3 perp_up_dir = cross(right_dir, look_dir);
 
+#if 0
     Mat4 result = {{
         {right_dir.x, perp_up_dir.x, -look_dir.x, 0},
         {right_dir.y, perp_up_dir.y, -look_dir.y, 0},
         {right_dir.z, perp_up_dir.z, -look_dir.z, 0},
         {0,           0,             0,           1},
     }};
+#else
+    f32 d0 = -v3_dot(right_dir, look_pos);
+    f32 d1 = -v3_dot(up_dir, look_pos);
+    f32 d2 = -v3_dot(look_dir, look_pos);
+
+    Mat4 result = {{
+        {  right_dir.x,   right_dir.y,   right_dir.z, d0},
+        {perp_up_dir.x, perp_up_dir.y, perp_up_dir.z, d1},
+        {   look_dir.x,    look_dir.y,    look_dir.z, d2},
+        {            0,           0,               0,  1},
+    }};
+    result = mat4_transpose(result);
+
+#endif
 
     camera_pos = v3_muls(camera_pos, -1);
     result = mat4_mul(mat4_transpose(result), mat4_translate(camera_pos));
