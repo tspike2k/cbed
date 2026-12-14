@@ -19,15 +19,11 @@ typedef struct{
     Vec3 color;
 } Vertex;
 
-#pragma pack(push, 0)
-
 typedef struct{
     Mat4 mat_model;
     Mat4 mat_view;
     Mat4 mat_proj;
 } Shader_Constants;
-
-#pragma pack(pop)
 
 typedef struct{
     VkImage        image;

@@ -31,8 +31,12 @@ u8 g_scratch[8*1024*1024];
 u8 g_temp[8*1024*1024];
 u8 g_memory[4*1024*1024];
 
-#define Window_W 512
-#define Window_H 512
+/*#define Window_W 512*/
+/*#define Window_H 512*/
+
+#define Window_W 800
+#define Window_H 600
+
 
 Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
 #if 0
@@ -53,15 +57,19 @@ Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
 #else
     f32 e = tan(fov*0.5f);
 
-    // NOTE: This is close, but still doesn't look right.
+    // NOTE: For 'b', we divide by -1 in order to account for Vulkan's use of Y+ is down
+    // clip space (is that correct?). You're supposed to also be able to use a negative viewport
+    // height so that Vulkan will flip the Y for you, but this doesn't seem to work at all,
+    // even though it's supposed to be supported since 1.1. This does mean we will need to use
+    // a different winding order, but that's probably fine.
     f32 a = 1.0f / (e * aspect_ratio);
-    f32 b = 1.0f / e;
+    f32 b = -(1.0f / e);
     f32 c = f / (f-n);
-    f32 d = -((2.0f*f*n)/(f-n));
+    f32 d = (f*n)/(n-f);
 
     Mat4 result = {{
-        {a, 0,  0,  0},
-        {0, b,  0,  0},
+        {a, 0, 0, 0},
+        {0, b, 0, 0},
         {0, 0, c, d},
         {0, 0, 1, 0},
     }};
@@ -271,20 +279,17 @@ int main(void){
 
         Vec3 camera_target = v3(0, 0, 0);
         /*Vec3 camera_world = polar_to_world(camera_polar, camera_target);*/
-        Vec3 camera_world = v3(2, 2-t, 2);
+        Vec3 camera_world = v3(2, 2, 2);
 
         t += dt;
         f32 aspect_ratio = ((f32)Window_W) / ((f32)Window_H);
-        /*f32 aspect_ratio = ((f32)Window_H)/ ((f32)Window_W);*/
 
-        /*Mat4 x_form = mat4_rot_z(0.25f*t*deg_to_rad(90));*/
-        Mat4 x_form = Mat4_Identity;
+        Mat4 x_form = mat4_rot_z(t*deg_to_rad(90));
 
-        constants.mat_model   = x_form;
-        constants.mat_view  = mat4_translate(camera_world);
+        constants.mat_model = x_form;
         constants.mat_view  = mat4_lookat(camera_world, camera_target, up_vector);
         /*constants.mat_proj  = mat4_orthographic(ortho_bounds, 0.1f, 10.0f);*/
-        constants.mat_proj  = mat4_perspective(deg_to_rad(90), aspect_ratio, 0.1f, 10.0f);
+        constants.mat_proj  = mat4_perspective(deg_to_rad(45), aspect_ratio, 0.1f, 10.0f);
 
         // NOTE: Vulkan uses column-major matrices while our math library uses row-major.
         // We can make it compatible with Vulkan by transposing each matrix.
