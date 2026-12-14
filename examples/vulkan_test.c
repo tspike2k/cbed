@@ -57,7 +57,7 @@ Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
     f32 a = 1.0f / (e * aspect_ratio);
     f32 b = 1.0f / e;
     f32 c = f / (f-n);
-    f32 d = -((f*n)/(f-n));
+    f32 d = -((2.0f*f*n)/(f-n));
 
     Mat4 result = {{
         {a, 0,  0,  0},
