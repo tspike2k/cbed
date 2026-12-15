@@ -228,6 +228,9 @@ int main(void){
         .mat_proj  = Mat4_Identity,
     };
 
+    Obj_Mesh obj_mesh;
+    obj_load_mesh_from_file(&obj_mesh, "./bin/cube.obj", &temp, &scratch);
+
     u64 timestamp_prev = os_timestamp_ns();
 
     f32 t = 0;

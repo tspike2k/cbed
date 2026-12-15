@@ -91,6 +91,7 @@ Cbed_API String str(const char* s);
 Cbed_API bool char_is_whitespace(char c);
 Cbed_API void str_advance(String *reader);
 Cbed_API String str_eat_line(String *reader);
+Cbed_API String str_eat_until_char(String *reader, char c, u32 advance);
 Cbed_API void str_skip_whitespace(String *reader);
 Cbed_API bool str_match(String a, String);
 Cbed_API char *str_find_last(String s, char c);

@@ -265,6 +265,25 @@ Cbed_API String str_eat_line(String *reader){
     return result;
 }
 
+Cbed_API String str_eat_until_char(String *reader, char c, u32 advance){
+    assert(advance == 0 || advance == 1);
+
+    String result = *reader;
+    while(reader->size){
+        if(reader->text[0] == c){
+            result.size = reader->text - result.text;
+            reader->text += advance;
+            reader->size -= advance;
+            break;
+        }
+
+        reader->text++;
+        reader->size--;
+    }
+
+    return result;
+}
+
 Cbed_API void str_skip_whitespace(String *reader){
     while(reader->size && char_is_whitespace(reader->text[0])){
         str_advance(reader);
