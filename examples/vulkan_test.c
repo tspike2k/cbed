@@ -138,6 +138,41 @@ static bool texture_from_file(Vulkan_Image *image, const char *file_name, Buffer
     return succeeded;
 }
 
+typedef struct{
+    u32     vertex_count;
+    Vertex *vertex;
+    u32     index_count;
+    u16    *index;
+} Mesh;
+
+static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer *scratch){
+    bool result = false;
+
+    // TODO: This is a hack. We only convert the first group in the OBJ file.
+    Obj_Parsed obj;
+    if(obj_parse_file(&obj, file_name, scratch)){
+        obj_iterate_groups(group, obj){
+            Obj_Mesh gm = obj_convert_group(&obj, group, memory, scratch);
+            mesh->index = gm.index;
+            mesh->index_count = gm.index_count;
+
+            mesh->vertex = buffer_push_array(Vertex, memory, gm.vertex_count);
+            for_count(u32, i, gm.vertex_count){
+                Obj_Vertex src = obj_convert_face_vertex(&obj, gm.vertex[i]);
+                Vertex   *dest = &mesh->vertex[i];
+
+                dest->pos   = v2(src.position.x, src.position.y);
+                dest->color = src.color;
+            }
+
+            result = true;
+            break;
+        }
+    }
+
+    return result;
+}
+
 int main(void){
     Buffer memory  = {g_memory, Array_Len(g_memory)};
     Buffer temp    = {g_temp, Array_Len(g_temp)};
@@ -149,6 +184,12 @@ int main(void){
     if(!texture_from_file(&texture, "./bin/benrath.tga", &temp, &scratch)){
         running = false;
     }
+
+    Mesh mesh = {0};
+    if(!load_mesh(&mesh, "./bin/cube.obj", &memory, &scratch)){
+        running = false;
+    }
+
 
 #if 0
     u32     mesh_vertices_count = 0;
@@ -228,8 +269,7 @@ int main(void){
         .mat_proj  = Mat4_Identity,
     };
 
-    Obj_Mesh obj_mesh;
-    obj_load_mesh_from_file(&obj_mesh, "./bin/cube.obj", &temp, &scratch);
+
 
     u64 timestamp_prev = os_timestamp_ns();
 

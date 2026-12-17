@@ -5,14 +5,11 @@
 //------------------------------------------------------------------------------
 
 /*
-TODO: The data we give the user should be almost ready for using directly by the GPU. We should
-pass the user a linked list of Obj_Objects. An Obj_Object contains an array of Obj_Vertices and
-an array of u16 indeces. These indeces will be zero-based. The index buffer could be passed
-directly to the GPU. But the vertex data would likely need to be changed.
-
+TODO:
     - Support groups
     - Support materials
     - Support objects
+    - Generate normals if file contains none.
 */
 
 #ifndef CBED_OBJ_H
@@ -30,15 +27,26 @@ typedef struct{
     Vec3 color;
 } Obj_Vertex;
 
+#define Obj_Vertices_Per_Face 3
+
+typedef struct{
+    s32 position_index;
+    s32 texture_index;
+    s32 normal_index;
+} Obj_Face_Vertex;
+
+typedef struct {
+    Obj_Face_Vertex vertex[Obj_Vertices_Per_Face];
+} Obj_Face;
+
 typedef struct Obj_Group Obj_Group;
 struct Obj_Group{
     Obj_Group *next;
 
-    u32         material_index;
-    u32         vertex_count;
-    Obj_Vertex *vertex;
-    u32         index_count;
-    Obj_Vertex *index;
+    String    names;
+    u32       material_index;
+    u32       faces_count;
+    Obj_Face *faces;
 };
 
 typedef struct{
@@ -46,49 +54,35 @@ typedef struct{
 } Obj_Material;
 
 typedef struct{
-    u32            materials_count;
-    Obj_Material  *materials;
-    Obj_Group      groups;
+    u32           materials_count;
+    Obj_Material *materials;
+    Obj_Group     groups;
+
+    // Vertex attributes
+    u32   positions_count;
+    Vec4 *positions;
+    u32   textures_count;
+    Vec3 *textures;
+    u32   normals_count;
+    Vec3 *normals;
+    u32   colors_count;
+    Vec3 *colors;
+} Obj_Parsed;
+
+typedef u16 Obj_Index;
+
+typedef struct{
+    u32              index_count;
+    Obj_Index       *index;
+    u32              vertex_count;
+    Obj_Face_Vertex *vertex;
 } Obj_Mesh;
 
-Cbed_API bool obj_load_mesh_from_file(Obj_Mesh *mesh, const char *file_name, Buffer* memory, Buffer *scratch);
+#define obj_iterate_groups(iter, obj_parsed) \
+  for(Obj_Group *iter = &obj_parsed.groups; iter; iter = iter->next)
 
-#if 0
-
-enum{
-    Obj_Flag_Texture  = (1 << 0),
-    Obj_Flag_Normal   = (1 << 1),
-    Obj_Flag_Color    = (1 << 2),
-    Obj_Flag_Material = (1 << 3)
-};
-
-typedef struct{
-    // TODO: Add material settings
-} Obj_Material;
-
-typedef struct Obj_Object Obj_Object;
-struct Obj_Object{
-    Obj_Object *next;
-
-    Obj_Material material;
-
-    u32         flags;
-    u32         vertex_count;
-    Obj_Vertex *vertex;
-    u32         index_count;
-    u16        *index;
-};
-
-typedef struct{
-    // TODO: Should faces be seperated by groups/material/etc?
-    size_t faces_count;
-    u8 internal[128];
-} Obj_Data;
-
-
-
-Cbed_API Obj_Object *obj_parse_file(const char *file_name, Buffer *dest, Buffer* scratch);
-
-#endif
+Cbed_API bool obj_parse_file(Obj_Parsed *obj, const char *file_name, Buffer* memory);
+Cbed_API Obj_Mesh obj_convert_group(Obj_Parsed *obj, Obj_Group *group, Buffer *memory, Buffer *scratch);
+Cbed_API Obj_Vertex obj_convert_face_vertex(Obj_Parsed *obj, Obj_Face_Vertex v);
 
 #endif // CBED_OBJ_H
