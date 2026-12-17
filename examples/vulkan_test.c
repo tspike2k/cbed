@@ -152,10 +152,13 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
     Obj_Parsed obj;
     if(obj_parse_file(&obj, file_name, scratch)){
         obj_iterate_groups(group, obj){
+            if(!group->faces_count) continue;
+
             Obj_Mesh gm = obj_convert_group(&obj, group, memory, scratch);
             mesh->index = gm.index;
             mesh->index_count = gm.index_count;
 
+            mesh->vertex_count = gm.vertex_count;
             mesh->vertex = buffer_push_array(Vertex, memory, gm.vertex_count);
             for_count(u32, i, gm.vertex_count){
                 Obj_Vertex src = obj_convert_face_vertex(&obj, gm.vertex[i]);
@@ -197,7 +200,7 @@ int main(void){
     }
 
     Mesh mesh = {0};
-#if 1
+#if 0
     mesh.vertex       = test_vertices;
     mesh.vertex_count = Array_Len(test_vertices);
     mesh.index        = test_indeces;
@@ -278,16 +281,15 @@ int main(void){
         }
 
         if(camera_zoom_dir != 0){
-            camera_polar.z += ((f32)camera_zoom_dir)*dt;
-            printf("z: %f\n", camera_polar.z);
+            camera_polar.z -= ((f32)camera_zoom_dir)*dt;
         }
 
         /*Rect ortho_bounds = rect_from_min_wh(v2(0, 0), 0.5f + camera_polar.z, 0.5f + camera_polar.z);*/
         Rect ortho_bounds = {v2(0, 0), v2(0.5f + camera_polar.z, 0.5f + camera_polar.z)};
 
         Vec3 camera_target = v3(0, 0, 0);
-        /*Vec3 camera_world = polar_to_world(camera_polar, camera_target);*/
-        Vec3 camera_world = v3(2, 2, 2);
+        Vec3 camera_world = polar_to_world(camera_polar, camera_target);
+        /*Vec3 camera_world = v3(2, 2, 2);*/
 
         t += dt;
         f32 aspect_ratio = ((f32)Window_W) / ((f32)Window_H);

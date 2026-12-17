@@ -204,7 +204,7 @@ Cbed_API bool obj_parse_file(Obj_Parsed *obj, const char *file_name, Buffer* mem
         }
         else if(str_match(cmd, str_lit("f"))){
             assert(f_index < group->faces_count);
-            Obj_Face *face = &group->faces[f_index];
+            Obj_Face *face = &group->faces[f_index++];
             for_count(u32, i, Obj_Vertices_Per_Face){
                 Obj_Face_Vertex *v = &face->vertex[i];
 
@@ -272,6 +272,7 @@ static u32 obj__face_vertex_set_add(Obj_Face_Vertex_Set *set, Obj_Face_Vertex v)
 
     if(!found_entry){
         assert(set->count < set->capacity);
+        result = set->count;
         set->data[set->count++] = v;
     }
 
@@ -282,7 +283,7 @@ Cbed_API Obj_Mesh obj_convert_group(Obj_Parsed *obj, Obj_Group *group, Buffer *m
     Obj_Mesh mesh = {0};
 
     u32 max_face_vertex_count = group->faces_count * Obj_Vertices_Per_Face;
-    mesh.index = buffer_push_array(u16, memory, max_face_vertex_count);
+    mesh.index = buffer_push_array(Obj_Index, memory, max_face_vertex_count);
 
     Obj_Face_Vertex_Set vertex_set = {0};
     vertex_set.capacity = max_face_vertex_count;

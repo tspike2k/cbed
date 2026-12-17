@@ -1239,7 +1239,6 @@ Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex,
         vulkan__unmap_buffer(&s->index_buffer);
     }
 
-
     VkFence fence = s->fences_frame_in_flight[s->frame_index];
 
     vkWaitForFences(s->device, 1, &fence, VK_TRUE, UINT64_MAX);
