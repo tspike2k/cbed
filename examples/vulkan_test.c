@@ -161,7 +161,7 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
                 Obj_Vertex src = obj_convert_face_vertex(&obj, gm.vertex[i]);
                 Vertex   *dest = &mesh->vertex[i];
 
-                dest->pos   = v2(src.position.x, src.position.y);
+                dest->pos   = v3(src.position.x, src.position.y, src.position.z);
                 dest->color = src.color;
             }
 
@@ -172,6 +172,17 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
 
     return result;
 }
+
+static Vertex test_vertices[] = {
+    {v3(-0.5f, -0.5f, 0), v3(1.0f, 0.0f, 0.0f)},
+    {v3(0.5f, -0.5f, 0), v3(0.0f, 1.0f, 0.0f)},
+    {v3(0.5f, 0.5f, 0), v3(0.0f, 0.0f, 1.0f)},
+    {v3(-0.5f, 0.5f, 0), v3(1.0f, 1.0f, 1.0f)}
+};
+
+static u16 test_indeces[] = {
+    0, 1, 2, 2, 3, 0
+};
 
 int main(void){
     Buffer memory  = {g_memory, Array_Len(g_memory)};
@@ -186,80 +197,14 @@ int main(void){
     }
 
     Mesh mesh = {0};
+#if 1
+    mesh.vertex       = test_vertices;
+    mesh.vertex_count = Array_Len(test_vertices);
+    mesh.index        = test_indeces;
+    mesh.index_count  = Array_Len(test_indeces);
+#else
     if(!load_mesh(&mesh, "./bin/cube.obj", &memory, &scratch)){
         running = false;
-    }
-
-
-#if 0
-    u32     mesh_vertices_count = 0;
-    Vertex *mesh_vertices = NULL;
-    u16    *mesh_indeces  = NULL;
-
-    Obj_Data obj_data;
-    if(obj_parse_file(&obj_data, "./bin/cube.obj", &temp, &scratch)){
-        u32 vertices_per_face = 3;
-        mesh_vertices_count = obj_data.faces_count * vertices_per_face;
-        mesh_vertices = buffer_push_array(Vertex, &memory, mesh_vertices_count);
-
-        // TODO: Are these the correct indeces for an obj file? I think so.
-        mesh_indeces = buffer_push_array(u16, &memory, mesh_vertices_count);
-        for_count(u32, i, mesh_vertices_count){
-            mesh_indeces[i] = i;
-        }
-
-        for_count(u32, face_index, obj_data.faces_count){
-            Obj_Polygon polygon = obj_polygon_from_face(&obj_data, face_index);
-
-            assert(polygon.flags & (Obj_Flag_Texture | Obj_Flag_Normal));
-            assert(polygon.vertex_count == vertices_per_face);
-
-            for_count(u32, v_index, vertices_per_face){
-                Obj_Vertex *src = &polygon.vertex[v_index];
-                Vertex *dest = &mesh_vertices[face_index * vertices_per_face + v_index];
-
-                dest->pos    = v3(src->position.x, src->position.y, src->position.z);
-                dest->normal = src->normal;
-                dest->uv     = v2(src->texture.x, src->texture.y);
-            }
-        }
-    }
-    else{
-        fmt_msg_puts("ERROR: Unable to load obj file.\n");
-        running = false;
-
-    };
-
-    u32 mesh_vertex_buffer_size = sizeof(Vertex) * mesh_vertices_count;
-    u32 mesh_index_buffer_size  = sizeof(u16) * mesh_vertices_count;
-    u32 mesh_buffer_size = mesh_vertex_buffer_size + mesh_index_buffer_size;
-
-    VkBufferUsageFlags mesh_usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-#endif
-
-#if 0
-    // TODO: Should we call this vulkan_create_mapped_buffer?
-    Vulkan_Buffer mesh_buffer;
-    if(running && vulkan_create_buffer(mesh_buffer_size, mesh_usage, &mesh_buffer)){
-        memcpy(mesh_buffer.mapped_ptr, mesh_vertices, mesh_vertex_buffer_size);
-        void *index_buffer_memory = mesh_buffer.mapped_ptr + mesh_vertex_buffer_size;
-        memcpy(index_buffer_memory, mesh_indeces, mesh_index_buffer_size);
-    }
-    else{
-        running = false;
-    }
-
-    Vulkan_Image texture;
-    if(running){
-        Img_Pixels pixels = img_load_tga("./bin/test.tga", &temp, &scratch);
-        if(pixels.data){
-            if(!vulkan_load_texture(pixels.data, pixels.width, pixels.height, &texture)){
-                running = false;
-            }
-        }
-        else{
-            running = false;
-        }
     }
 #endif
 
@@ -268,8 +213,6 @@ int main(void){
         .mat_view  = Mat4_Identity,
         .mat_proj  = Mat4_Identity,
     };
-
-
 
     u64 timestamp_prev = os_timestamp_ns();
 
@@ -362,7 +305,7 @@ int main(void){
         constants.mat_view  = mat4_transpose(constants.mat_view);
         constants.mat_proj  = mat4_transpose(constants.mat_proj);
 
-        vulkan_draw_test_triangle(&constants);
+        vulkan_draw_test_mesh(&constants, mesh.vertex, mesh.vertex_count, mesh.index, mesh.index_count);
         display_flip_backbuffer();
         display_end_frame();
     }

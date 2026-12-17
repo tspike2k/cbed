@@ -85,17 +85,6 @@ typedef struct{
 
 static Vulkan_State vulkan__state;
 
-static Vertex vulkan__test_vertices[] = {
-    {v2(-0.5f, -0.5f), v3(1.0f, 0.0f, 0.0f)},
-    {v2(0.5f, -0.5f), v3(0.0f, 1.0f, 0.0f)},
-    {v2(0.5f, 0.5f), v3(0.0f, 0.0f, 1.0f)},
-    {v2(-0.5f, 0.5f), v3(1.0f, 1.0f, 1.0f)}
-};
-
-static u16 vulkan__test_indeces[] = {
-    0, 1, 2, 2, 3, 0
-};
-
 // These are the required device extensions. After querying the physical device to ensure they
 // are supported, we then use them when creating the logical device (the VkDevice).
 const char *vulkan__device_extensions[] = {
@@ -961,9 +950,9 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .polygonMode = VK_POLYGON_MODE_FILL,
         .lineWidth = 1,
         .cullMode = VK_CULL_MODE_NONE,
-        .cullMode = VK_CULL_MODE_BACK_BIT,
+        /*.cullMode = VK_CULL_MODE_BACK_BIT,*/
         /*.frontFace = VK_FRONT_FACE_CLOCKWISE,*/
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+        /*.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,*/
     };
 
     VkPipelineColorBlendAttachmentState color_blend_attachment = {
@@ -1131,39 +1120,6 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     }
 
     //
-    // Create vertex/index buffers
-    //
-
-    u32 target_buffer_size = sizeof(Vertex) * Array_Len(vulkan__test_vertices);
-
-    // NOTE: The use of VK_MEMORY_PROPERTY_HOST_COHERENT_BIT tells Vulkan to bypass things like
-    // caching and apply writes to the memory as soon as possible. This can also be done
-    // using vkFlushMappedMemoryRanges, which may have better performance.
-    if(!vulkan__create_buffer(&s->vertex_buffer, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        target_buffer_size
-    )){
-        return false;
-    }
-
-    // Fill the vertex buffer with data
-    vulkan__map_buffer(&s->vertex_buffer);
-    memcpy(s->vertex_buffer.mapped_ptr, vulkan__test_vertices, target_buffer_size);
-    vulkan__unmap_buffer(&s->vertex_buffer);
-
-    u32 index_buffer_size = Array_Len(vulkan__test_indeces) * sizeof(s16);
-    if(!vulkan__create_buffer(&s->index_buffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-        target_buffer_size
-    )){
-        return false;
-    }
-
-    vulkan__map_buffer(&s->index_buffer);
-    memcpy(s->index_buffer.mapped_ptr, vulkan__test_indeces, index_buffer_size);
-    vulkan__unmap_buffer(&s->index_buffer);
-
-    //
     // Create uniform buffers
     //
 
@@ -1244,8 +1200,45 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     return true;
 }
 
-Cbed_API void vulkan_draw_test_triangle(Shader_Constants *constants){
+Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count){
     Vulkan_State *s = &vulkan__state;
+
+    // TODO: HACK! This code is only run once in order to initialize the vertex/index buffers.
+    if(!s->vertex_buffer.handle){
+        //
+        // Create vertex/index buffers
+        //
+
+        u32 target_buffer_size = sizeof(Vertex) * vertex_count;
+
+        // NOTE: The use of VK_MEMORY_PROPERTY_HOST_COHERENT_BIT tells Vulkan to bypass things like
+        // caching and apply writes to the memory as soon as possible. This can also be done
+        // using vkFlushMappedMemoryRanges, which may have better performance.
+        if(!vulkan__create_buffer(&s->vertex_buffer, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            target_buffer_size
+        )){
+            assert(0);
+        }
+
+        // Fill the vertex buffer with data
+        vulkan__map_buffer(&s->vertex_buffer);
+        memcpy(s->vertex_buffer.mapped_ptr, vertex, target_buffer_size);
+        vulkan__unmap_buffer(&s->vertex_buffer);
+
+        u32 index_buffer_size = index_count * sizeof(s16);
+        if(!vulkan__create_buffer(&s->index_buffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+            target_buffer_size
+        )){
+            assert(0);
+        }
+
+        vulkan__map_buffer(&s->index_buffer);
+        memcpy(s->index_buffer.mapped_ptr, index, index_buffer_size);
+        vulkan__unmap_buffer(&s->index_buffer);
+    }
+
 
     VkFence fence = s->fences_frame_in_flight[s->frame_index];
 
@@ -1320,9 +1313,8 @@ Cbed_API void vulkan_draw_test_triangle(Shader_Constants *constants){
         0, 1, &s->descriptor_sets[s->frame_index], 0, NULL
     );
 
-    u32 vertex_count = Array_Len(vulkan__test_vertices);
     /*vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);*/
-    vkCmdDrawIndexed(command_buffer, Array_Len(vulkan__test_indeces), 1, 0, 0, 0);
+    vkCmdDrawIndexed(command_buffer, index_count, 1, 0, 0, 0);
 
     /*vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);*/
 

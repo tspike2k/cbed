@@ -15,7 +15,7 @@
 #endif
 
 typedef struct{
-    Vec2 pos;
+    Vec3 pos;
     Vec3 color;
 } Vertex;
 
@@ -58,6 +58,7 @@ Cbed_API void vulkan_destroy();
 Cbed_API void vulkan_handle_resize(u32 width, u32 height);
 Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Image *image);
 Cbed_API void vulkan_unload_image(Vulkan_Image *image);
+Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count);
 
 /*
 Cbed_API bool vulkan_create_buffer(u32 size, VkBufferUsageFlags usage, Vulkan_Buffer *buffer);
