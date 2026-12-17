@@ -888,7 +888,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         {
             .binding  = 0,
             .location = 0,
-            .format = Vulkan__Format_Vec2,
+            .format = Vulkan__Format_Vec3,
             .offset = Offset_Of(Vertex, pos),
         },
         {
