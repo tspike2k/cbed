@@ -4,10 +4,13 @@
 FLAGS := -g -Wall -Wno-unused-function -Wno-unused-variable -I. -L./bin -fvisibility=hidden
 LIBS := -lX11 -lXi -lGL -lm
 
-all: display rect box tga cat walk_files fmt pad font_builder hotload_code
+all: bin display rect box tga cat walk_files fmt pad font_builder hotload_code
 
 ./bin/display.o:
 	display
+
+bin:
+	mkdir -p bin
 
 display:
 	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./cbed/display.c -o ./bin/display.o $(LIBS)
