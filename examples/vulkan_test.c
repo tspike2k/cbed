@@ -119,7 +119,6 @@ static Mat4 mat4_orthographic(Rect bounds, float near, float far){
     return result;
 }
 
-
 static bool texture_from_file(Vulkan_Image *image, const char *file_name, Buffer *temp, Buffer *scratch){
     bool succeeded = false;
 
@@ -171,6 +170,7 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
 
                 dest->pos   = v3(src.position.x, src.position.y, src.position.z);
                 dest->color = src.color;
+                dest->texture = v2(src.texture.x, src.texture.y);
             }
 
             *scratch = scratch_restore;
@@ -187,11 +187,18 @@ static Vertex test_vertices[] = {
     {v3(-0.5f, -0.5f, 0), v3(1.0f, 0.0f, 0.0f), v2(1.0f, 0.0f)},
     {v3(0.5f, -0.5f, 0), v3(0.0f, 1.0f, 0.0f), v2(0.0f, 0.0f)},
     {v3(0.5f, 0.5f, 0), v3(0.0f, 0.0f, 1.0f), v2(0.0f, 1.0f)},
-    {v3(-0.5f, 0.5f, 0), v3(1.0f, 1.0f, 1.0f), v2(1.0f, 1.0f)}
+    {v3(-0.5f, 0.5f, 0), v3(1.0f, 1.0f, 1.0f), v2(1.0f, 1.0f)},
+
+
+    {v3(-0.5f, -0.5f, -0.5f), v3(1.0f, 0.0f, 0.0f), v2(0.0f, 0.0f)},
+    {v3(0.5f, -0.5f, -0.5f), v3(0.0f, 1.0f, 0.0f), v2(1.0f, 0.0f)},
+    {v3(0.5f, 0.5f, -0.5f), v3(0.0f, 0.0f, 1.0f), v2(1.0f, 1.0f)},
+    {v3(-0.5f, 0.5f, -0.5f), v3(1.0f, 1.0f, 1.0f), v2(0.0f, 1.0f)}
 };
 
 static u16 test_indeces[] = {
-    0, 1, 2, 2, 3, 0
+    0, 1, 2, 2, 3, 0,
+    4, 5, 6, 6, 7, 4
 };
 
 int main(void){

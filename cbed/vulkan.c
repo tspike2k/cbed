@@ -74,6 +74,7 @@ typedef struct{
     VkSemaphore    *semaphores_render_done; // This is the length of swapchain_images_count
     VkFence         fences_frame_in_flight[Vulkan__Frames_In_Flight];
     Vulkan_Buffer   uniform_buffers[Vulkan__Frames_In_Flight];
+    Vulkan_Image    depth_image;
 
     VkSampler       texture_sampler;
 
@@ -398,7 +399,79 @@ static bool vulkan__test_physical_device(VkPhysicalDevice device, VkPhysicalDevi
     return result;
 }
 
-static VkImageView vulkan__create_image_view(VkImage image, VkFormat format){
+static bool vulkan__find_memory_type_index(u32 type_bits, VkMemoryPropertyFlags prop_flags, u32 *memory_index){
+    Vulkan_State *s = &vulkan__state;
+
+    VkPhysicalDeviceMemoryProperties properties;
+    vkGetPhysicalDeviceMemoryProperties(s->physical_device, &properties); // TODO: Can this fail?
+
+    bool result = false;
+    for_count(u32, i, properties.memoryTypeCount){
+        if(type_bits & (1 << i)
+        && (properties.memoryTypes[i].propertyFlags & prop_flags) == prop_flags){
+            result = true;
+            *memory_index = i;
+            break;
+        }
+    }
+
+    return result;
+}
+
+static bool vulkan__create_image(u32 width, u32 height, VkFormat format, VkImageTiling tiling,
+VkImageUsageFlags usage, VkMemoryPropertyFlags properties, Vulkan_Image *image){
+    Vulkan_State *s = &vulkan__state;
+
+    // _TRANSFER_DST_BIT means allows us to upload the pixels data to the image.
+    // _SAMPLED_BIT means we'll be using this image as a texture that will be sampled by a shader.
+    // _SHARING_MODE_EXCLUSIVE means this image will only be accessed by a single queue family.
+    VkImageCreateInfo image_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format    = format,
+        .tiling    = tiling,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+
+        .usage = usage,
+        .extent.width  = width,
+        .extent.height = height,
+        .extent.depth = 1,
+        .mipLevels    = 1,
+        .arrayLayers  = 1,
+    };
+
+    if(vkCreateImage(s->device, &image_cinfo, NULL, &image->image) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create image from pixels.\n");
+        return false;
+    }
+
+    VkMemoryRequirements memory_requirements;
+    vkGetImageMemoryRequirements(s->device, image->image, &memory_requirements); // TODO: Can this fail?
+
+    u32 memory_type_index;
+    if(!vulkan__find_memory_type_index(memory_requirements.memoryTypeBits, properties, &memory_type_index)){
+        fmt_msg_puts("ERROR: Unable to find Vulkan memory type index for image.\n");
+        return false;
+    }
+
+    VkMemoryAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize  = memory_requirements.size,
+        .memoryTypeIndex = memory_type_index
+    };
+
+    if(vkAllocateMemory(s->device, &alloc_info, NULL, &image->memory) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Vulkan unable to allocate memory for image.\n");
+        return false;
+    }
+
+    vkBindImageMemory(s->device, image->image, image->memory, 0);
+    return true;
+}
+
+static VkImageView vulkan__create_image_view(VkImage image, VkFormat format, VkImageAspectFlags aspect_flags){
     Vulkan_State *s = &vulkan__state;
 
     VkImageViewCreateInfo view_cinfo = {
@@ -407,7 +480,7 @@ static VkImageView vulkan__create_image_view(VkImage image, VkFormat format){
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
         .format = format,
         .subresourceRange = {
-            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .aspectMask = aspect_flags,
             .baseMipLevel = 0,
             .levelCount = 1,
             .baseArrayLayer = 0,
@@ -494,7 +567,8 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
     for_count(u32, i, s->swapchain_images_count){
         s->swapchain_image_views[i] = vulkan__create_image_view(
             s->swapchain_images[i],
-            Vulkan__Target_Surface_Format
+            Vulkan__Target_Surface_Format,
+            VK_IMAGE_ASPECT_COLOR_BIT
         );
     }
 
@@ -594,25 +668,6 @@ static void vulkan__destroy_swapchain(){
     }
 }
 
-static bool vulkan__find_memory_type_index(u32 type_bits, VkMemoryPropertyFlags prop_flags, u32 *memory_index){
-    Vulkan_State *s = &vulkan__state;
-
-    VkPhysicalDeviceMemoryProperties properties;
-    vkGetPhysicalDeviceMemoryProperties(s->physical_device, &properties); // TODO: Can this fail?
-
-    bool result = false;
-    for_count(u32, i, properties.memoryTypeCount){
-        if(type_bits & (1 << i)
-        && (properties.memoryTypes[i].propertyFlags & prop_flags) == prop_flags){
-            result = true;
-            *memory_index = i;
-            break;
-        }
-    }
-
-    return result;
-}
-
 static bool vulkan__create_buffer(Vulkan_Buffer *buffer, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, u32 size){
     Vulkan_State *s = &vulkan__state;
 
@@ -675,6 +730,32 @@ static void vulkan__destroy_buffer(Vulkan_Buffer *buffer){
 
     vkDestroyBuffer(s->device, buffer->handle, NULL);
     vkFreeMemory(s->device, buffer->memory, NULL);
+}
+
+static VkFormat vulkan__find_supported_image_format(VkFormat *test_formats, u32 test_formats_count,
+VkImageTiling tiling, VkFormatFeatureFlags features){
+    Vulkan_State *s = &vulkan__state;
+
+    VkFormat result = VK_FORMAT_UNDEFINED;
+    for_count(u32, i, test_formats_count){
+        VkFormat format = test_formats[i];
+
+        VkFormatProperties props;
+        vkGetPhysicalDeviceFormatProperties(s->physical_device, format, &props);
+
+        if(tiling == VK_IMAGE_TILING_LINEAR
+        && (props.linearTilingFeatures & features) == features){
+            result = format;
+            break;
+        }
+        else if(tiling == VK_IMAGE_TILING_OPTIMAL
+        && (props.optimalTilingFeatures & features) == features){
+            result = format;
+            break;
+
+        }
+    }
+    return result;
 }
 
 Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
@@ -988,13 +1069,12 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     VkPipelineRasterizationStateCreateInfo raster_cinfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .depthClampEnable = VK_FALSE,
-        /*.depthClampEnable = VK_TRUE,*/
         .polygonMode = VK_POLYGON_MODE_FILL,
         .lineWidth = 1,
-        .cullMode = VK_CULL_MODE_NONE,
-        /*.cullMode = VK_CULL_MODE_BACK_BIT,*/
+        /*.cullMode = VK_CULL_MODE_NONE,*/
+        .cullMode = VK_CULL_MODE_BACK_BIT,
         /*.frontFace = VK_FRONT_FACE_CLOCKWISE,*/
-        /*.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,*/
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
     };
 
     VkPipelineColorBlendAttachmentState color_blend_attachment = {
@@ -1022,21 +1102,64 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     }
 
     //
+    // Create depth buffer image view
+    //
+    VkFormat preferred_depth_formats[] = {
+        VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT
+    };
+
+    VkFormat depth_format = vulkan__find_supported_image_format(preferred_depth_formats,
+        Array_Len(preferred_depth_formats), VK_IMAGE_TILING_OPTIMAL,
+        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+    );
+    if(depth_format == VK_FORMAT_UNDEFINED){
+        fmt_msg_puts("ERROR: Vulkan device doesn't support usable depth format.\n");
+        return false;
+    }
+
+    if(!vulkan__create_image(
+        s->swapchain_extent.width, s->swapchain_extent.height,
+        depth_format, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &s->depth_image
+    )){
+        return false;
+    }
+
+    s->depth_image.view = vulkan__create_image_view(
+        s->depth_image.image, depth_format, VK_IMAGE_ASPECT_DEPTH_BIT
+    );
+
+    //
     // Render pass setup
     //
 
     // NOTE: If we don't want to clear the surface first, use VK_ATTACHMENT_LOAD_OP_LOAD.
     VkAttachmentLoadOp load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
 
-    VkAttachmentDescription color_attachment = {
-        .format = Vulkan__Target_Surface_Format,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
-        .loadOp = load_op,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+    VkAttachmentDescription attachments[] = {
+        // Color attachment
+        {
+            .format = Vulkan__Target_Surface_Format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = load_op,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        },
+
+        // Depth attachment
+        {
+            .format = depth_format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        }
     };
 
     // Create subpasses.
@@ -1045,18 +1168,27 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     };
 
+    VkAttachmentReference depth_attachment_ref = {
+        .attachment = 1,
+        .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    };
+
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
         .colorAttachmentCount = 1,
         .pColorAttachments = &color_attachment_ref,
+        .pDepthStencilAttachment = &depth_attachment_ref
     };
 
     VkRenderPassCreateInfo render_pass_cinfo = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-        .attachmentCount = 1,
-        .pAttachments = &color_attachment,
+        .attachmentCount = Array_Len(attachments),
+        .pAttachments = attachments,
         .subpassCount = 1,
         .pSubpasses = &subpass,
+        // TODO: What's with this dependency stuff? When were we supposed to set this up?
+        /*.dependencyCount = 1;*/
+        /*.pDependencies = &dependency;*/
     };
 
     if(vkCreateRenderPass(s->device, &render_pass_cinfo, NULL, &s->render_pass) != VK_SUCCESS){
@@ -1084,6 +1216,13 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         /*.alphaToOneEnable = VK_FALSE; // Optional*/
     };
 
+    VkPipelineDepthStencilStateCreateInfo depth_stencil_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthWriteEnable = VK_TRUE,
+        .depthCompareOp = VK_COMPARE_OP_LESS,
+    };
+
     VkGraphicsPipelineCreateInfo pipeline_cinfo = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         /*.pNext = &rendering_cinfo,*/
@@ -1094,7 +1233,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .pViewportState = &viewport_cinfo,
         .pRasterizationState = &raster_cinfo,
         .pMultisampleState = &multisample_cinfo,
-        /*.pDepthStencilState = &depthStencilState,*/
+        .pDepthStencilState = &depth_stencil_cinfo,
         .pColorBlendState = &color_blend_cinfo,
         .pDynamicState = &dynamic_state_cinfo,
         .layout = s->pipeline_layout,
@@ -1111,7 +1250,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     vkDestroyShaderModule(s->device, vert_module, NULL);
 
     //
-    // Create the framebuffers
+    // Create framebuffers
     //
 
     s->framebuffers = malloc(sizeof(VkFramebuffer) * s->swapchain_images_count);
@@ -1120,6 +1259,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         // For now, this is only the color attachment.
         VkImageView attachments[] = {
             s->swapchain_image_views[i],
+            s->depth_image.view
         };
 
         VkFramebufferCreateInfo framebuffer_cinfo = {
@@ -1394,7 +1534,15 @@ Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex,
 
     // TODO: We only want to use a clear color if the render pass was created with
     // VK_ATTACHMENT_LOAD_OP_CLEAR.
-    VkClearValue clear_color = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
+    VkClearValue clear_values[] = {
+        {
+            .color = {{0.0f, 0.0f, 0.0f, 1.0f}},
+        },
+
+        {
+            .depthStencil = {1.0f, 0}
+        }
+    };
 
     VkRenderPassBeginInfo render_pass_begin = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -1404,8 +1552,8 @@ Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex,
         .renderArea.offset = {0, 0},
         .renderArea.extent = s->swapchain_extent,
 
-        .clearValueCount = 1,
-        .pClearValues = &clear_color,
+        .clearValueCount = Array_Len(clear_values),
+        .pClearValues = clear_values,
     };
     // TODO: can this fail?
     vkCmdBeginRenderPass(command_buffer, &render_pass_begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -1505,59 +1653,6 @@ Cbed_API void vulkan_handle_resize(u32 width, u32 height){
     /*vulkan_create_swapchain(width, height);*/
 }
 
-static bool vulkan__create_image(u32 width, u32 height, VkFormat format, VkImageTiling tiling,
-VkImageUsageFlags usage, VkMemoryPropertyFlags properties, Vulkan_Image *image){
-    Vulkan_State *s = &vulkan__state;
-
-    // _TRANSFER_DST_BIT means allows us to upload the pixels data to the image.
-    // _SAMPLED_BIT means we'll be using this image as a texture that will be sampled by a shader.
-    // _SHARING_MODE_EXCLUSIVE means this image will only be accessed by a single queue family.
-    VkImageCreateInfo image_cinfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .imageType = VK_IMAGE_TYPE_2D,
-        .format    = format,
-        .tiling    = tiling,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
-
-        .usage = usage,
-        .extent.width  = width,
-        .extent.height = height,
-        .extent.depth = 1,
-        .mipLevels    = 1,
-        .arrayLayers  = 1,
-    };
-
-    if(vkCreateImage(s->device, &image_cinfo, NULL, &image->image) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Unable to create image from pixels.\n");
-        return false;
-    }
-
-    VkMemoryRequirements memory_requirements;
-    vkGetImageMemoryRequirements(s->device, image->image, &memory_requirements); // TODO: Can this fail?
-
-    u32 memory_type_index;
-    if(!vulkan__find_memory_type_index(memory_requirements.memoryTypeBits, properties, &memory_type_index)){
-        fmt_msg_puts("ERROR: Unable to find Vulkan memory type index for image.\n");
-        return false;
-    }
-
-    VkMemoryAllocateInfo alloc_info = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize  = memory_requirements.size,
-        .memoryTypeIndex = memory_type_index
-    };
-
-    if(vkAllocateMemory(s->device, &alloc_info, NULL, &image->memory) != VK_SUCCESS){
-        fmt_msg_puts("ERROR: Vulkan unable to allocate memory for image.\n");
-        return false;
-    }
-
-    vkBindImageMemory(s->device, image->image, image->memory, 0);
-    return true;
-}
-
 Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Image *image){
     Vulkan_State *s = &vulkan__state;
 
@@ -1594,7 +1689,9 @@ Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Ima
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     );
 
-    image->view = vulkan__create_image_view(image->image, Vulkan__Target_Surface_Format);
+    image->view = vulkan__create_image_view(
+        image->image, Vulkan__Target_Surface_Format, VK_IMAGE_ASPECT_COLOR_BIT
+    );
     if(!image->view){
         vulkan__destroy_buffer(&staging);
         return false;
@@ -1633,7 +1730,6 @@ Cbed_API void vulkan_destroy(){
 
     vkDestroySampler(s->device, s->texture_sampler, NULL);
 
-
     vulkan__destroy_buffer(&s->vertex_buffer);
     vulkan__destroy_buffer(&s->index_buffer);
 
@@ -1660,6 +1756,8 @@ Cbed_API void vulkan_destroy(){
     }
 
     if(s->render_pass) vkDestroyRenderPass(s->device, s->render_pass, nullptr);
+
+    vulkan_unload_image(&s->depth_image);
 
     if(s->command_pool){
         vkDestroyCommandPool(s->device, s->command_pool, NULL);
