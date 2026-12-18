@@ -12,12 +12,17 @@ https://www.howtovulkan.com/
 
 /*
 TODO:
-    - Fix synchronization bugs.
     - Greatly improve our cleanup code. Figure out how best to handle cleanup of resources
     on early exit. Or maybe do away with early exit entirely? We could do the old C way of
     "goto" an error label. If only C had defer, this would actually be quite easy.
     - Follow the "Swap chain recreation" section.
     - Follow the "Staging buffer" chapter.
+    - Rather than require anisotropy (in vulkan__test_physical_device), we could disable filtering
+    if the card doesn't support it by setting the following in VkSamplerCreateInfo:
+        .anisotropyEnable = VK_FALSE;
+        .maxAnisotropy = 1.0f;
+    - Enable "Best Practice Validation" (https://vulkan.lunarg.com/doc/view/1.4.304.0/linux/best_practices.html)
+
 */
 
 #include "vulkan.h"
@@ -40,6 +45,7 @@ TODO:
 // colorspace should be availible on all Vulkan capable devices. However, this is the only
 // place I've seen that says this, so I can't confirm. See if we can find proof of this
 // somewhere.
+/*#define Vulkan__Target_Surface_Format VK_FORMAT_B8G8R8A8_SRGB*/
 #define Vulkan__Target_Surface_Format VK_FORMAT_B8G8R8A8_SRGB
 #define Vulkan__Target_Surface_Colorspace VK_COLORSPACE_SRGB_NONLINEAR_KHR
 
@@ -62,16 +68,18 @@ typedef struct{
     VkDescriptorSet       descriptor_sets[Vulkan__Frames_In_Flight];
 
     VkCommandPool   command_pool;
+    u32             frame_index;
     VkCommandBuffer command_buffers[Vulkan__Frames_In_Flight];
     VkSemaphore     semaphores_image_available[Vulkan__Frames_In_Flight];
     VkSemaphore    *semaphores_render_done; // This is the length of swapchain_images_count
     VkFence         fences_frame_in_flight[Vulkan__Frames_In_Flight];
     Vulkan_Buffer   uniform_buffers[Vulkan__Frames_In_Flight];
 
+    VkSampler       texture_sampler;
+
     Vulkan_Buffer   vertex_buffer;
     Vulkan_Buffer   index_buffer;
-
-    u32 frame_index;
+    VkImage         test_texture;
 
     VkSwapchainKHR swapchain;
     VkExtent2D     swapchain_extent;
@@ -323,7 +331,12 @@ static bool vulkan__test_physical_device(VkPhysicalDevice device, VkPhysicalDevi
         *props = (VkPhysicalDeviceProperties2){.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         vkGetPhysicalDeviceProperties2(device, props);
 
-        if(props->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+        VkPhysicalDeviceFeatures2 features2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        vkGetPhysicalDeviceFeatures2(device, &features2);
+        VkPhysicalDeviceFeatures *features = &features2.features;
+
+        if(features->samplerAnisotropy
+        && props->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
         && props->properties.apiVersion >= Vulkan__Target_API_Version){
             // Check to see if the device has a valid queue family. If it does, return it though
             // the queue_family_index parameter.
@@ -374,13 +387,38 @@ static bool vulkan__test_physical_device(VkPhysicalDevice device, VkPhysicalDevi
 	vkGetPhysicalDeviceFeatures2(device, &features);
     bool supports_features = features_1_3.dynamicRendering
                       && features_1_3.synchronization2
-                      && features_1_2.timelineSemaphore;
+                      && features_1_2.timelineSemaphore
+                      && features.samplerAnisotropy;
 
 #else
     bool supports_features = true;
 #endif
 
     bool result = is_valid_device && supports_features;
+    return result;
+}
+
+static VkImageView vulkan__create_image_view(VkImage image, VkFormat format){
+    Vulkan_State *s = &vulkan__state;
+
+    VkImageViewCreateInfo view_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = format,
+        .subresourceRange = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+    };
+
+    VkImageView result = NULL;
+    if(vkCreateImageView(s->device, &view_cinfo, NULL, &result) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create Vulkan image view.\n");
+    }
     return result;
 }
 
@@ -454,26 +492,10 @@ static bool vulkan__create_swapchain(u32 target_w, u32 target_h){
 
     s->swapchain_image_views = malloc(sizeof(VkImageView)*s->swapchain_images_count);
     for_count(u32, i, s->swapchain_images_count){
-        VkImageViewCreateInfo view_cinfo = {
-            .sType    = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-            .image    = s->swapchain_images[i],
-            .viewType = VK_IMAGE_VIEW_TYPE_2D,
-            .format   = Vulkan__Target_Surface_Format,
-            /*.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,*/
-            /*.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,*/
-            /*.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,*/
-            /*.components.a = VK_COMPONENT_SWIZZLE_IDENTITY,*/
-            .subresourceRange = {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .levelCount = 1,
-                .layerCount = 1,
-            },
-        };
-
-        if(vkCreateImageView(s->device, &view_cinfo, NULL, &s->swapchain_image_views[i]) != VK_SUCCESS){
-            fmt_msg_puts("ERROR: Unable to create Vulkan swapchain image view.\n");
-            return false;
-        }
+        s->swapchain_image_views[i] = vulkan__create_image_view(
+            s->swapchain_images[i],
+            Vulkan__Target_Surface_Format
+        );
     }
 
     VkSemaphoreCreateInfo semaphore_cinfo = {
@@ -783,7 +805,10 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .pNext = &device_features_1_2
     };
 #else
-    VkPhysicalDeviceFeatures device_features = {};
+    // TODO: Is this the right place to request features of this type?
+    VkPhysicalDeviceFeatures device_features = {
+        .samplerAnisotropy = VK_TRUE,
+    };
 #endif
 
     float queue_priority[] = {1.0f};
@@ -800,7 +825,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pQueueCreateInfos = &queue_cinfo,
         .queueCreateInfoCount = 1,
-        /*.pEnabledFeatures = &device_features,*/
+        .pEnabledFeatures = &device_features, // TODO: Should we use this or pNext?
 
         /*.pNext = &device_features,*/
 
@@ -824,17 +849,28 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     // Setup descriptor set layout
     //
 
-    VkDescriptorSetLayoutBinding ubo_layout_binding = {
-        .binding = 0,
-        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        // UBO bindings
+        {
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+            .binding = 0,
+            .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .descriptorCount = 1,
+        },
+
+        // Combine image sampler bindings
+        {
+            .binding = 1,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        }
     };
 
     VkDescriptorSetLayoutCreateInfo layout_cinfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 1,
-        .pBindings = &ubo_layout_binding,
+        .bindingCount = Array_Len(bindings),
+        .pBindings = bindings,
     };
 
     if(vkCreateDescriptorSetLayout(s->device, &layout_cinfo, NULL, &s->descriptor_set_layout) != VK_SUCCESS){
@@ -884,7 +920,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     };
 
     // Describe vertex attribues
-    VkVertexInputAttributeDescription attribute_desc[2] = {
+    VkVertexInputAttributeDescription attribute_desc[3] = {
         {
             .binding  = 0,
             .location = 0,
@@ -896,6 +932,12 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
             .location = 1,
             .format = Vulkan__Format_Vec3,
             .offset = Offset_Of(Vertex, color),
+        },
+        {
+            .binding  = 0,
+            .location = 2,
+            .format = Vulkan__Format_Vec2,
+            .offset = Offset_Of(Vertex, texture),
         },
     };
 
@@ -1137,15 +1179,24 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     // Create descriptor pools
     //
 
-    VkDescriptorPoolSize desc_pool_size = {
-        .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .descriptorCount = Vulkan__Frames_In_Flight,
+    VkDescriptorPoolSize desc_pool_sizes[] = {
+        // Uniform buffer
+        {
+            .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .descriptorCount = Vulkan__Frames_In_Flight,
+        },
+
+        // Combined image sampler
+        {
+            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = Vulkan__Frames_In_Flight,
+        },
     };
 
     VkDescriptorPoolCreateInfo desc_pool_cinfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .poolSizeCount = 1,
-        .pPoolSizes = &desc_pool_size,
+        .poolSizeCount = Array_Len(desc_pool_sizes),
+        .pPoolSizes = desc_pool_sizes,
         .maxSets = Vulkan__Frames_In_Flight,
     };
 
@@ -1157,8 +1208,6 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     //
     // Create descriptor sets
     //
-
-
     VkDescriptorSetLayout desc_layouts[Vulkan__Frames_In_Flight];
     for_count(u32, i, Array_Len(desc_layouts)){
         desc_layouts[i] = s->descriptor_set_layout;
@@ -1197,10 +1246,44 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
         vkUpdateDescriptorSets(s->device, 1, &descriptor_write, 0, NULL);
     }
 
+    //
+    // Create texture samplers
+    //
+
+    VkPhysicalDeviceProperties physical_props = {0};
+    vkGetPhysicalDeviceProperties(s->physical_device, &physical_props);
+
+    // TODO: Can we cache this? Should this be user-configurable?
+    u32 anisotropy_max = physical_props.limits.maxSamplerAnisotropy;
+
+    VkSamplerCreateInfo sampler_cinfo = {
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter = VK_FILTER_LINEAR,
+        .minFilter = VK_FILTER_LINEAR,
+        .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+        .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+
+        .anisotropyEnable = VK_TRUE,
+        .maxAnisotropy = anisotropy_max,
+
+        .borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+
+        .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        .mipLodBias = 0.0f,
+        .minLod = 0.0f,
+        .maxLod = 0.0f,
+    };
+
+    if(vkCreateSampler(s->device, &sampler_cinfo, NULL, &s->texture_sampler) != VK_SUCCESS){
+        fmt_msg_puts("ERROR: Unable to create Vulkan texture sampler.\n");
+        return false;
+    }
+
     return true;
 }
 
-Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count){
+Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count, Vulkan_Image texture){
     Vulkan_State *s = &vulkan__state;
 
     // TODO: HACK! This code is only run once in order to initialize the vertex/index buffers.
@@ -1237,6 +1320,50 @@ Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex,
         vulkan__map_buffer(&s->index_buffer);
         memcpy(s->index_buffer.mapped_ptr, index, index_buffer_size);
         vulkan__unmap_buffer(&s->index_buffer);
+
+        // Update descriptor sets to use the given texture as a sampler in the shader.
+        // This should be safe on the first call since we haven't set any frames into
+        // flight just yet.
+        for_count(u32, i, Vulkan__Frames_In_Flight){
+            VkDescriptorBufferInfo buffer_info = {
+                .buffer = s->uniform_buffers[i].handle,
+                .offset = 0,
+                .range = sizeof(Shader_Constants),
+            };
+
+            VkDescriptorImageInfo image_info = {
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                .imageView   = texture.view,
+                .sampler     = s->texture_sampler,
+            };
+
+            VkWriteDescriptorSet descriptor_writes[2] = {
+                // Uniform buffer desciptor
+                {
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = s->descriptor_sets[i],
+                    .dstBinding = 0,
+                    .dstArrayElement = 0,
+
+                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                    .descriptorCount = 1,
+                    .pBufferInfo = &buffer_info,
+                },
+
+                {
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = s->descriptor_sets[i],
+                    .dstBinding = 1,
+                    .dstArrayElement = 0,
+
+                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                    .descriptorCount = 1,
+                    .pImageInfo = &image_info,
+                },
+            };
+
+            vkUpdateDescriptorSets(s->device, Array_Len(descriptor_writes), descriptor_writes, 0, NULL);
+        }
     }
 
     VkFence fence = s->fences_frame_in_flight[s->frame_index];
@@ -1436,6 +1563,9 @@ Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Ima
 
     u32 img_bytes = width*height*sizeof(u32);
 
+    u32 format = Vulkan__Target_Surface_Format; // TODO: Why not use Vulkan__Target_Surface_Format?
+    /*u32 format = VK_FORMAT_R8G8B8A8_SRGB; // TODO: Why not use Vulkan__Target_Surface_Format?*/
+
     Vulkan_Buffer staging;
     if(!vulkan__create_buffer(&staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -1448,7 +1578,7 @@ Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Ima
     memcpy(staging.mapped_ptr, pixels, img_bytes);
     vulkan__unmap_buffer(&staging);
 
-    if(!vulkan__create_image(width, height, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+    if(!vulkan__create_image(width, height, format, VK_IMAGE_TILING_OPTIMAL,
     VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
     image)){
         vulkan__destroy_buffer(&staging);
@@ -1460,9 +1590,15 @@ Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Ima
     );
 
     vulkan__copy_buffer_to_image(staging.handle, image->image, width, height);
-    transition_image_layout(image->image, VK_FORMAT_R8G8B8A8_SRGB,
+    transition_image_layout(image->image, format,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     );
+
+    image->view = vulkan__create_image_view(image->image, Vulkan__Target_Surface_Format);
+    if(!image->view){
+        vulkan__destroy_buffer(&staging);
+        return false;
+    }
 
     // TODO: Is it safe to destroy the buffer now? How do we know when the image transfer is
     // done?
@@ -1472,6 +1608,11 @@ Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Ima
 
 Cbed_API void vulkan_unload_image(Vulkan_Image *image){
     Vulkan_State *s = &vulkan__state;
+
+    if(image->view){
+        vkDestroyImageView(s->device, image->view, NULL);
+        image->view = NULL;
+    }
 
     if(image->image){
         vkDestroyImage(s->device, image->image, NULL);
@@ -1489,6 +1630,9 @@ Cbed_API void vulkan_destroy(){
 
     // Wait until all pending operations are completed before freeing resources.
     vkDeviceWaitIdle(s->device); // TODO: This can fail, but why check it?
+
+    vkDestroySampler(s->device, s->texture_sampler, NULL);
+
 
     vulkan__destroy_buffer(&s->vertex_buffer);
     vulkan__destroy_buffer(&s->index_buffer);
@@ -1549,4 +1693,9 @@ Cbed_API void vulkan_destroy(){
     if(s->instance){
         vkDestroyInstance(s->instance, NULL);
     }
+}
+
+Cbed_API void vulkan_wait_until_idle(){
+    Vulkan_State *s = &vulkan__state;
+    vkDeviceWaitIdle(s->device); // TODO: This can fail, but why check it?
 }

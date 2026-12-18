@@ -37,7 +37,10 @@ u8 g_memory[4*1024*1024];
 #define Window_W 800
 #define Window_H 600
 
-
+// NOTES: Vulkan uses a right-handed coordinate system.
+//
+// Sources:
+// https://johannesugb.github.io/gpu-programming/setting-up-a-proper-vulkan-projection-matrix/
 Cbed_API Mat4 mat4_perspective(f32 fov, float aspect_ratio, float n, float f){
 #if 0
     // NOTE: This one works pretty well for OpenGL. However, it doesn't work for Vulkan.
@@ -116,10 +119,6 @@ static Mat4 mat4_orthographic(Rect bounds, float near, float far){
     return result;
 }
 
-// NOTES: Vulkan uses a right-handed coordinate system.
-//
-// Sources:
-// https://johannesugb.github.io/gpu-programming/setting-up-a-proper-vulkan-projection-matrix/
 
 static bool texture_from_file(Vulkan_Image *image, const char *file_name, Buffer *temp, Buffer *scratch){
     bool succeeded = false;
@@ -128,6 +127,10 @@ static bool texture_from_file(Vulkan_Image *image, const char *file_name, Buffer
     Buffer scratch_restore = *scratch;
 
     Img_Pixels pixels = img_load_tga(file_name, temp, scratch);
+    for_count(u32, i, pixels.width*pixels.height){
+        pixels.data[i] = rgba_to_bgra(pixels.data[i]);
+    }
+
     if(pixels.data && vulkan_load_texture(pixels.data, pixels.width, pixels.height, image)){
         succeeded = true;
     }
@@ -154,6 +157,8 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
         obj_iterate_groups(group, obj){
             if(!group->faces_count) continue;
 
+            Buffer scratch_restore = *scratch;
+
             Obj_Mesh gm = obj_convert_group(&obj, group, memory, scratch);
             mesh->index = gm.index;
             mesh->index_count = gm.index_count;
@@ -168,6 +173,8 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
                 dest->color = src.color;
             }
 
+            *scratch = scratch_restore;
+
             result = true;
             break;
         }
@@ -177,10 +184,10 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
 }
 
 static Vertex test_vertices[] = {
-    {v3(-0.5f, -0.5f, 0), v3(1.0f, 0.0f, 0.0f)},
-    {v3(0.5f, -0.5f, 0), v3(0.0f, 1.0f, 0.0f)},
-    {v3(0.5f, 0.5f, 0), v3(0.0f, 0.0f, 1.0f)},
-    {v3(-0.5f, 0.5f, 0), v3(1.0f, 1.0f, 1.0f)}
+    {v3(-0.5f, -0.5f, 0), v3(1.0f, 0.0f, 0.0f), v2(1.0f, 0.0f)},
+    {v3(0.5f, -0.5f, 0), v3(0.0f, 1.0f, 0.0f), v2(0.0f, 0.0f)},
+    {v3(0.5f, 0.5f, 0), v3(0.0f, 0.0f, 1.0f), v2(0.0f, 1.0f)},
+    {v3(-0.5f, 0.5f, 0), v3(1.0f, 1.0f, 1.0f), v2(1.0f, 1.0f)}
 };
 
 static u16 test_indeces[] = {
@@ -200,7 +207,7 @@ int main(void){
     }
 
     Mesh mesh = {0};
-#if 0
+#if 1
     mesh.vertex       = test_vertices;
     mesh.vertex_count = Array_Len(test_vertices);
     mesh.index        = test_indeces;
@@ -307,13 +314,16 @@ int main(void){
         constants.mat_view  = mat4_transpose(constants.mat_view);
         constants.mat_proj  = mat4_transpose(constants.mat_proj);
 
-        vulkan_draw_test_mesh(&constants, mesh.vertex, mesh.vertex_count, mesh.index, mesh.index_count);
+        vulkan_draw_test_mesh(&constants, mesh.vertex, mesh.vertex_count, mesh.index, mesh.index_count, texture);
         display_flip_backbuffer();
         display_end_frame();
     }
 
+    // Shaders must not be executing when we try to unload textures being used as samplers.
+    // We wait until no operations are ongiong before freeing them.
+    vulkan_wait_until_idle();
     vulkan_unload_image(&texture);
-
     display_end();
+
     return 0;
 }

@@ -17,6 +17,7 @@
 typedef struct{
     Vec3 pos;
     Vec3 color;
+    Vec2 texture;
 } Vertex;
 
 typedef struct{
@@ -26,7 +27,7 @@ typedef struct{
 } Shader_Constants;
 
 typedef struct{
-    VkImage        image;
+    VkImage        image; // TODO: Call this handle?
     VkDeviceMemory memory;
     VkImageView    view;
 } Vulkan_Image;
@@ -58,7 +59,9 @@ Cbed_API void vulkan_destroy();
 Cbed_API void vulkan_handle_resize(u32 width, u32 height);
 Cbed_API bool vulkan_load_texture(u32 *pixels, u32 width, u32 height, Vulkan_Image *image);
 Cbed_API void vulkan_unload_image(Vulkan_Image *image);
-Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count);
+Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count, Vulkan_Image texture);
+Cbed_API void vulkan_wait_until_idle();
+
 
 /*
 Cbed_API bool vulkan_create_buffer(u32 size, VkBufferUsageFlags usage, Vulkan_Buffer *buffer);
