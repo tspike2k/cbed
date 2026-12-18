@@ -170,7 +170,9 @@ static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer 
 
                 dest->pos   = v3(src.position.x, src.position.y, src.position.z);
                 dest->color = src.color;
-                dest->texture = v2(src.texture.x, src.texture.y);
+                // OBJ texture coordinates use coordinates where Y+ grows upwards. Vulkan
+                // uses the opposite, so we need to flip the Y coordinate here.
+                dest->texture = v2(src.texture.x, 1.0f - src.texture.y);
             }
 
             *scratch = scratch_restore;
