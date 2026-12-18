@@ -44,7 +44,7 @@ int main(){
 
     String dest = font_builder_generate(builder, font_info, "DejaVuSerif.ttf", &codepoints[0], Array_Len(codepoints));
     if(dest.size){
-        file_write_from_memory("./bin/font.fnt", dest.text, dest.size);
+        file_write_from_memory("./res/font.fnt", dest.text, dest.size);
         print_font_info(dest.text);
     }
 
@@ -55,7 +55,7 @@ int main(){
 
     dest = font_builder_generate(builder, font_info, "LiberationSans-Bold.ttf", &codepoints[0], Array_Len(codepoints));
     if(dest.size){
-        file_write_from_memory("./bin/font_big.fnt", dest.text, dest.size);
+        file_write_from_memory("./res/font_big.fnt", dest.text, dest.size);
         print_font_info(dest.text);
     }
 

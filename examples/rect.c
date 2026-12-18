@@ -28,7 +28,7 @@ int main(){
 
     bool running = display_begin("Rect", 1024, 768, 0) && draw_begin(&memory);
 
-    const char *font_file_name = "./bin/font.fnt";
+    const char *font_file_name = "./res/font.fnt";
     String font_memory = file_read_into_memory(font_file_name, &memory);
     Font *test_font = draw_load_font(font_file_name, font_memory.text, font_memory.size);
 

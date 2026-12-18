@@ -209,7 +209,7 @@ int main(void){
     bool running = display_begin("Vulkan Test", 1024, 768, Display_Flag_Hardware_Render);
 
     Vulkan_Image texture = {0};
-    if(!texture_from_file(&texture, "./bin/benrath.tga", &temp, &scratch)){
+    if(!texture_from_file(&texture, "./res/benrath.tga", &temp, &scratch)){
         running = false;
     }
 
@@ -220,7 +220,7 @@ int main(void){
     mesh.index        = test_indeces;
     mesh.index_count  = Array_Len(test_indeces);
 #else
-    if(!load_mesh(&mesh, "./bin/cube.obj", &memory, &scratch)){
+    if(!load_mesh(&mesh, "./res/cube.obj", &memory, &scratch)){
         running = false;
     }
 #endif
