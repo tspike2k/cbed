@@ -4,67 +4,60 @@
 FLAGS := -g -Wall -Wno-unused-function -Wno-unused-variable -I. -L./bin -fvisibility=hidden
 LIBS := -lX11 -lXi -lGL -lm
 
-all: bin display rect box tga cat walk_files fmt pad font_builder hotload_code
-
-./bin/display.o:
-	display
+all: display rect box tga cat walk_files fmt pad font_builder hotload_code
 
 bin:
 	mkdir -p bin
 
-display:
+display: bin
 	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./cbed/display.c -o ./bin/display.o $(LIBS)
 
-rect: display
+rect: bin display
 	$(CC) $(FLAGS) -o ./bin/rect examples/rect.c ./bin/display.o $(LIBS)
 
-box: display
+box: bin display
 	$(CC) $(FLAGS) -o ./bin/box examples/box.c ./bin/display.o $(LIBS)
 
-tga:
+tga: bin
 	$(CC) $(FLAGS) -o ./bin/tga examples/tga.c
 
-cat:
+cat: bin
 	$(CC) $(FLAGS) -o ./bin/cat examples/cat.c
 
-walk_files:
+walk_files: bin
 	$(CC) $(FLAGS) -o ./bin/walk_files examples/walk_files.c
 
-fmt:
+fmt: bin
 	$(CC) $(FLAGS) -o ./bin/fmt examples/fmt.c
 
-pad: display
+pad: bin display
 	$(CC) $(FLAGS) -o ./bin/pad examples/pad.c ./bin/display.o $(LIBS)
 
-font_builder:
+font_builder: bin
 	$(CC) $(FLAGS) -I/usr/include/freetype2 -o ./bin/font_builder examples/font_builder.c -lfreetype -lm
 
-json:
+json: bin
 	$(CC) $(FLAGS) -o ./bin/json examples/parse_json.c
 
-mandelbrot: display
+mandelbrot: bin display
 	$(CC) $(FLAGS) -o ./bin/mandelbrot examples/mandelbrot.c ./bin/display.o $(LIBS)
 
-software_render: display
+software_render: bin display
 	$(CC) $(FLAGS) -o ./bin/software_render examples/software_render.c ./bin/display.o $(LIBS)
 
-d_test:
+d_test: bin
 	$(CC) -c $(FLAGS) -DDisplay_OpenGL ./cbed/display.c ./cbed/common.c -lX11 -lXi -lGL
 	ldc -g -of=./bin/d_test examples/d_test.d ./display.o ./common.o -L=-lX11 -L=-lXi -L=-lGL
 
 #NOTE: Experimental
-ui: display
+ui: bin display
 	$(CC) $(FLAGS) -o ./bin/ui examples/ui.c ./bin/display.o $(LIBS)
 
 #NOTE: Experimental
-vulkan_test:
+vulkan_test: bin
 	glslc ./res/vulkan_test.vert -o ./bin/vulkan_test_vert.spv
 	glslc ./res/vulkan_test.frag -o ./bin/vulkan_test_frag.spv
 	$(CC) $(FLAGS) -o ./bin/vulkan_test examples/vulkan_test.c -lX11 -lXi -lm -lvulkan
-
-# This would use the Vulkan display backend.
-#$(CC) -c $(FLAGS) -DDisplay_Vulkan ./cbed/display.c -o ./bin/display_vk.o $(LIBS)
-#$(CC) $(FLAGS) -o ./bin/vulkan_test examples/vulkan_test.c ./bin/display_vk.o -lX11 -lXi -lm -lvulkan
 
 # NOTE: The code hotloading example is compiled differently than the others because it has
 # unusual requirements. In typical scenarios a library provides global symbols and the base
@@ -79,5 +72,5 @@ vulkan_test:
 # be worth checking to see how well cbed works as a shared library anyway.
 #
 # To check which symbols are in the dynamic symbol table, use 'nm -D <binary_name>'.
-hotload_code: display
+hotload_code: bin display
 	$(CC) $(FLAGS) -rdynamic -o ./bin/hotload examples/hotload.c ./bin/display.o $(LIBS)
