@@ -1423,7 +1423,7 @@ Cbed_API bool vulkan_init(Vulkan_Init_Params *params){
     return true;
 }
 
-Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u16 *index, u32 index_count, Vulkan_Image texture){
+Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex, u32 vertex_count, u32 *index, u32 index_count, Vulkan_Image texture){
     Vulkan_State *s = &vulkan__state;
 
     // TODO: HACK! This code is only run once in order to initialize the vertex/index buffers.
@@ -1449,7 +1449,7 @@ Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex,
         memcpy(s->vertex_buffer.mapped_ptr, vertex, target_buffer_size);
         vulkan__unmap_buffer(&s->vertex_buffer);
 
-        u32 index_buffer_size = index_count * sizeof(s16);
+        u32 index_buffer_size = index_count * sizeof(u32);
         if(!vulkan__create_buffer(&s->index_buffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
             target_buffer_size
@@ -1580,7 +1580,7 @@ Cbed_API void vulkan_draw_test_mesh(Shader_Constants *constants, Vertex *vertex,
     VkBuffer vertex_buffers[] = {s->vertex_buffer.handle};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(command_buffer, 0, 1, vertex_buffers, offsets);
-    vkCmdBindIndexBuffer(command_buffer, s->index_buffer.handle, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdBindIndexBuffer(command_buffer, s->index_buffer.handle, 0, VK_INDEX_TYPE_UINT32);
 
     // Bind the desciptor sets. This includes the uniform buffer.
     vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipeline_layout,

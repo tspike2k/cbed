@@ -69,7 +69,7 @@ typedef struct{
     Vec3 *colors;
 } Obj_Parsed;
 
-typedef u16 Obj_Index;
+typedef u32 Obj_Index;
 
 typedef struct{
     u32              index_count;

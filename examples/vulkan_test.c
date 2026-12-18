@@ -144,7 +144,7 @@ typedef struct{
     u32     vertex_count;
     Vertex *vertex;
     u32     index_count;
-    u16    *index;
+    u32    *index;
 } Mesh;
 
 static bool load_mesh(Mesh *mesh, const char *file_name, Buffer *memory, Buffer *scratch){
@@ -208,19 +208,23 @@ int main(void){
 
     bool running = display_begin("Vulkan Test", 1024, 768, Display_Flag_Hardware_Render);
 
+    Mesh mesh = {0};
     Vulkan_Image texture = {0};
+#if 0
     if(!texture_from_file(&texture, "./res/benrath.tga", &temp, &scratch)){
         running = false;
     }
 
-    Mesh mesh = {0};
-#if 1
     mesh.vertex       = test_vertices;
     mesh.vertex_count = Array_Len(test_vertices);
     mesh.index        = test_indeces;
     mesh.index_count  = Array_Len(test_indeces);
 #else
-    if(!load_mesh(&mesh, "./res/cube.obj", &memory, &scratch)){
+    if(!texture_from_file(&texture, "./res/viking_room.tga", &temp, &scratch)){
+        running = false;
+    }
+
+    if(!load_mesh(&mesh, "./res/viking_room.obj", &memory, &scratch)){
         running = false;
     }
 #endif
