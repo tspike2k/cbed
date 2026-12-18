@@ -80,5 +80,4 @@ vulkan_test:
 #
 # To check which symbols are in the dynamic symbol table, use 'nm -D <binary_name>'.
 hotload_code: display
-	$(CC) -g -Wall -I. -shared -nodefaultlibs -nostartfiles -o ./bin/libhotload.so examples/hotload_lib.c
 	$(CC) $(FLAGS) -rdynamic -o ./bin/hotload examples/hotload.c ./bin/display.o $(LIBS)

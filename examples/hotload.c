@@ -36,7 +36,7 @@ typedef enum{
 
 Hotload_Result compile_and_load(File_Lib *app_lib){
     Hotload_Result result = Hotload_Compile_Fail;
-    const char *cmd = "gcc -g -Wall -Isrc -shared -nodefaultlibs -nostartfiles -o ./bin/libhotload.so examples/hotload_lib.c";
+    const char *cmd = "gcc -g -Wall -I. -shared -nodefaultlibs -nostartfiles -o ./bin/libhotload.so examples/hotload_lib.c";
     FILE *f = popen(cmd, "r");
     if(f){
         // TODO: popen can return -1. Do error handling in that case.

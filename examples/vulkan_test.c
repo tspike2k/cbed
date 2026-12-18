@@ -314,7 +314,8 @@ int main(void){
         t += dt;
         f32 aspect_ratio = ((f32)Window_W) / ((f32)Window_H);
 
-        Mat4 x_form = mat4_rot_z(t*deg_to_rad(90));
+        /*Mat4 x_form = mat4_rot_z(t*deg_to_rad(90));*/
+        Mat4 x_form = Mat4_Identity;
 
         constants.mat_model = x_form;
         constants.mat_view  = mat4_lookat(camera_world, camera_target, up_vector);
